@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.configs.auth_security import security
 from app.models.cart_model import Cart
-from app.models.catalog_model import Product, ProductStatus, ProductVariant
+from app.models.catalog_model import Catalog, Product, ProductStatus, ProductVariant
 from app.models.user_model import User
 
 CART_URL = "/api/v1/cart"
@@ -40,9 +40,16 @@ def _make_product(
     slug: str,
     status: ProductStatus,
     variants: list[ProductVariant],
+    catalog: Catalog | None = None,
 ) -> Product:
     """Create a product with variants and return it."""
-    product = Product(slug=slug, name="Classic Tee", status=status)
+    if catalog is None:
+        catalog = Catalog(slug=f"store-{uuid4()}", name="Test Store", currency="USD")
+        db_session.add(catalog)
+        db_session.commit()
+    product = Product(
+        catalog_id=catalog.id, slug=slug, name="Classic Tee", status=status
+    )
     product.variants.extend(variants)
     db_session.add(product)
     db_session.commit()
@@ -50,14 +57,21 @@ def _make_product(
 
 
 def _variant(sku: str, name: str, price: str, **attributes: str) -> ProductVariant:
-    """Build a `ProductVariant` with fixed USD currency."""
+    """Build a `ProductVariant`; currency comes from its catalog."""
     return ProductVariant(
         sku=sku,
         name=name,
         price=Decimal(price),
-        currency="USD",
         attributes=attributes,
     )
+
+
+def _make_catalog(db_session: Session, *, slug: str, currency: str) -> Catalog:
+    """Create a catalog and return it."""
+    catalog = Catalog(slug=slug, name=f"{currency} Store", currency=currency)
+    db_session.add(catalog)
+    db_session.commit()
+    return catalog
 
 
 def _add(client, headers, variant_id: str, quantity: int = 1):
@@ -122,6 +136,7 @@ def catalog(db_session: Session) -> dict:
     )
     tee, cap = product.variants
     return {
+        "catalog_id": str(product.catalog_id),
         "product_id": str(product.id),
         "tee_id": str(tee.id),
         "cap_id": str(cap.id),
@@ -213,6 +228,98 @@ def test_two_variants_are_separate_lines(client, headers, catalog) -> None:
     }
     assert body["total_quantity"] == 3
     assert _money(body["subtotal"]) == Decimal("55.73")
+
+
+def test_add_binds_cart_to_the_variant_catalog(client, headers, catalog) -> None:
+    body = _add(client, headers, catalog["tee_id"]).json()
+
+    assert body["catalog_id"] == catalog["catalog_id"]
+    assert body["currency"] == "USD"
+
+
+def test_add_from_another_catalog_returns_409(
+    client, headers, catalog, db_session: Session
+) -> None:
+    other = _make_catalog(db_session, slug="eu-store", currency="EUR")
+    product = _make_product(
+        db_session,
+        slug="eu-cap",
+        status=ProductStatus.ACTIVE,
+        variants=[_variant("CAP-EUR-OS", "EU Cap", "14.50")],
+        catalog=other,
+    )
+    _add(client, headers, catalog["tee_id"])
+
+    response = _add(client, headers, str(product.variants[0].id))
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Cart belongs to another catalog"
+
+    body = _cart(client, headers).json()
+    assert body["catalog_id"] == catalog["catalog_id"]
+    assert [item["variant"]["sku"] for item in body["items"]] == ["TEE-BLK-S"]
+
+
+def test_binding_is_by_catalog_not_currency(
+    client, headers, catalog, db_session: Session
+) -> None:
+    # Two catalogs share USD, so a currency comparison would let this through.
+    same_currency = _make_catalog(db_session, slug="us-outlet", currency="USD")
+    product = _make_product(
+        db_session,
+        slug="outlet-tee",
+        status=ProductStatus.ACTIVE,
+        variants=[_variant("OUTLET-1", "Outlet Tee", "9.00")],
+        catalog=same_currency,
+    )
+    _add(client, headers, catalog["tee_id"])
+
+    response = _add(client, headers, str(product.variants[0].id))
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Cart belongs to another catalog"
+
+
+def test_delete_last_item_resets_the_catalog(client, headers, catalog) -> None:
+    body = _add(client, headers, catalog["tee_id"]).json()
+    assert body["catalog_id"] == catalog["catalog_id"]
+
+    assert _remove(client, headers, body["items"][0]["id"]).status_code == 204
+
+    body = _cart(client, headers).json()
+    assert body["catalog_id"] is None
+    assert body["currency"] is None
+    assert body["items"] == []
+
+
+def test_delete_one_of_two_items_keeps_the_catalog(client, headers, catalog) -> None:
+    tee_item = _add(client, headers, catalog["tee_id"]).json()["items"][0]["id"]
+    _add(client, headers, catalog["cap_id"])
+
+    assert _remove(client, headers, tee_item).status_code == 204
+
+    body = _cart(client, headers).json()
+    assert body["catalog_id"] == catalog["catalog_id"]
+    assert [item["variant"]["sku"] for item in body["items"]] == ["CAP-NVY-OS"]
+
+
+def test_emptied_cart_can_switch_catalogs(client, headers, catalog, db_session) -> None:
+    other = _make_catalog(db_session, slug="eu-store", currency="EUR")
+    product = _make_product(
+        db_session,
+        slug="eu-cap",
+        status=ProductStatus.ACTIVE,
+        variants=[_variant("CAP-EUR-OS", "EU Cap", "14.50")],
+        catalog=other,
+    )
+    body = _add(client, headers, catalog["tee_id"]).json()
+    _remove(client, headers, body["items"][0]["id"])
+
+    response = _add(client, headers, str(product.variants[0].id))
+
+    assert response.status_code == 200
+    assert response.json()["catalog_id"] == str(other.id)
+    assert response.json()["currency"] == "EUR"
 
 
 def test_add_unknown_variant_returns_404(client, headers) -> None:

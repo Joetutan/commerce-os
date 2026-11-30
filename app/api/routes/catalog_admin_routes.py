@@ -8,6 +8,9 @@ from app.configs.db_connection import get_db
 from app.models.catalog_model import ProductStatus
 from app.repository.catalog_admin_repository import CatalogAdminRepository
 from app.schemas.catalog_schema import (
+    CatalogCreate,
+    CatalogResponse,
+    PaginatedCatalogs,
     PaginatedProducts,
     ProductCreate,
     ProductResponse,
@@ -30,6 +33,33 @@ def get_catalog_admin_service(
     db: Annotated[Session, Depends(get_db)],
 ) -> CatalogAdminService:
     return CatalogAdminService(CatalogAdminRepository(db))
+
+
+@router.post(
+    "/catalogs", response_model=CatalogResponse, status_code=status.HTTP_201_CREATED
+)
+def create_catalog(
+    data: CatalogCreate,
+    service: Annotated[CatalogAdminService, Depends(get_catalog_admin_service)],
+) -> CatalogResponse:
+    return service.create_catalog(data=data)
+
+
+@router.get("/catalogs", response_model=PaginatedCatalogs)
+def list_catalogs(
+    service: Annotated[CatalogAdminService, Depends(get_catalog_admin_service)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> PaginatedCatalogs:
+    return service.list_catalogs(limit=limit, offset=offset)
+
+
+@router.get("/catalogs/{catalog_id}", response_model=CatalogResponse)
+def get_catalog(
+    catalog_id: UUID,
+    service: Annotated[CatalogAdminService, Depends(get_catalog_admin_service)],
+) -> CatalogResponse:
+    return service.get_catalog(catalog_id=catalog_id)
 
 
 @router.post(

@@ -6,6 +6,9 @@ from sqlalchemy.exc import IntegrityError
 from app.models.catalog_model import ProductStatus
 from app.repository.catalog_admin_repository import CatalogAdminRepository
 from app.schemas.catalog_schema import (
+    CatalogCreate,
+    CatalogResponse,
+    PaginatedCatalogs,
     PaginatedProducts,
     ProductCreate,
     ProductResponse,
@@ -20,7 +23,47 @@ class CatalogAdminService:
     def __init__(self, repository: CatalogAdminRepository) -> None:
         self.repository = repository
 
+    def create_catalog(self, data: CatalogCreate) -> CatalogResponse:
+        if self.repository.get_catalog_by_slug(data.slug) is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Catalog slug already exists",
+            )
+        try:
+            catalog = self.repository.create_catalog(
+                slug=data.slug, name=data.name, currency=data.currency
+            )
+            self.repository.commit()
+        except IntegrityError as exc:
+            self.repository.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="Catalog conflict"
+            ) from exc
+        return CatalogResponse.model_validate(catalog)
+
+    def list_catalogs(self, limit: int, offset: int) -> PaginatedCatalogs:
+        items, total = self.repository.get_all_catalogs(limit=limit, offset=offset)
+        catalogs = [CatalogResponse.model_validate(item) for item in items]
+        return PaginatedCatalogs(
+            items=catalogs,
+            total=total,
+            limit=limit,
+            offset=offset,
+        )
+
+    def get_catalog(self, catalog_id: UUID) -> CatalogResponse:
+        catalog = self.repository.get_catalog_by_id(catalog_id=catalog_id)
+        if catalog is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Catalog not found"
+            )
+        return CatalogResponse.model_validate(catalog)
+
     def create_product(self, data: ProductCreate) -> ProductResponse:
+        if self.repository.get_catalog_by_id(catalog_id=data.catalog_id) is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Catalog not found"
+            )
         if self.repository.get_product_by_slug(data.slug) is not None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -28,7 +71,10 @@ class CatalogAdminService:
             )
         try:
             product = self.repository.create_product(
-                slug=data.slug, name=data.name, description=data.description
+                catalog_id=data.catalog_id,
+                slug=data.slug,
+                name=data.name,
+                description=data.description,
             )
             self.repository.commit()
         except IntegrityError as exc:
@@ -159,19 +205,18 @@ class CatalogAdminService:
             ) from exc
         return ProductResponse.model_validate(updated_product)
 
-    def delete_product(self, product_id: UUID) -> ProductResponse:
+    def delete_product(self, product_id: UUID) -> None:
         product = self.get_product(product_id=product_id)
         try:
-            deleted_product = self.repository.delete_product(product)
+            self.repository.delete_product(product)
             self.repository.commit()
         except IntegrityError as exc:
             self.repository.rollback()
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT, detail="Catalog conflict"
             ) from exc
-        return ProductResponse.model_validate(deleted_product)
 
-    def delete_variant(self, product_id: UUID, variant_id: UUID) -> VariantResponse:
+    def delete_variant(self, product_id: UUID, variant_id: UUID) -> None:
         variant = self.repository.get_product_variant(
             product_id=product_id, variant_id=variant_id
         )
@@ -180,11 +225,10 @@ class CatalogAdminService:
                 status_code=status.HTTP_404_NOT_FOUND, detail="Variant not found"
             )
         try:
-            deleted_variant = self.repository.delete_variant(variant)
+            self.repository.delete_variant(variant)
             self.repository.commit()
         except IntegrityError as exc:
             self.repository.rollback()
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT, detail="Catalog conflict"
             ) from exc
-        return VariantResponse.model_validate(deleted_variant)

@@ -9,7 +9,7 @@ from app.models.order_model import OrderStatus
 from app.models.user_model import User
 from app.repository.cart_repository import CartRepository
 from app.repository.order_repository import OrderRepository
-from app.schemas.order_schema import OrderResponse, PaginatedOrders
+from app.schemas.order_schema import OrderPageResponse, OrderResponse
 from app.service.order_service import OrderService
 from app.utils.auth_dependencies import get_current_user
 
@@ -33,14 +33,14 @@ def check_out(
 
 
 # List current user orders, newest first
-@router.get("", response_model=PaginatedOrders)
+@router.get("", response_model=OrderPageResponse)
 def list_orders(
     user: Annotated[User, Depends(get_current_user)],
     service: Annotated[OrderService, Depends(get_order_service)],
     status: Annotated[OrderStatus | None, Query(alias="status")] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
-) -> PaginatedOrders:
+) -> OrderPageResponse:
     return service.list_orders(user=user, status=status, limit=limit, offset=offset)
 
 

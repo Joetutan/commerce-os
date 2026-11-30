@@ -1,7 +1,7 @@
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 
 class CartItemCreate(BaseModel):
@@ -35,13 +35,31 @@ class CartItemResponse(BaseModel):
     id: UUID
     quantity: int
     variant: CartVariantResponse
-    line_total: Decimal
     model_config = {"from_attributes": True}
+
+    @computed_field
+    @property
+    def line_total(self) -> Decimal:
+        return self.variant.price * self.quantity
 
 
 class CartResponse(BaseModel):
     id: UUID
+    catalog_id: UUID | None
     items: list[CartItemResponse]
-    total_quantity: int
-    subtotal: Decimal
-    currency: str | None
+    model_config = {"from_attributes": True}
+
+    @computed_field
+    @property
+    def total_quantity(self) -> int:
+        return sum(item.quantity for item in self.items)
+
+    @computed_field
+    @property
+    def subtotal(self) -> Decimal:
+        return sum((item.line_total for item in self.items), Decimal("0.00"))
+
+    @computed_field
+    @property
+    def currency(self) -> str | None:
+        return self.items[0].variant.currency if self.items else None

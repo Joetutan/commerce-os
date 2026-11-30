@@ -4,7 +4,8 @@ Status of the Catalog domain. Public reads and admin writes are in place; the re
 
 ## Current state
 
-- Models: `Product`, `ProductVariant`, `ProductStatus` (draft / active / archived).
+- Models: `Catalog`, `Product`, `ProductVariant`, `ProductStatus` (draft / active / archived).
+- A catalog owns exactly one ISO 4217 `currency`; products belong to a catalog and variants inherit its currency. Variants do not store a currency.
 - Public routes: list active products, get an active product by slug, get a variant by SKU. Inactive rows return `404`.
 - Admin routes live under `/api/v1/admin/catalog` with router-level `Depends(require_admin)`.
 - Creating a product always produces a `draft`; publishing and archiving are separate `PATCH` actions.
@@ -13,9 +14,16 @@ Status of the Catalog domain. Public reads and admin writes are in place; the re
 
 ## Admin endpoints
 
+### Catalogs
+
+- [x] `POST /catalogs` - create a catalog with a validated ISO 4217 `currency`. `201`.
+- [x] `GET /catalogs` - list catalogs with `limit`/`offset`.
+- [x] `GET /catalogs/{catalog_id}` - fetch a catalog by id.
+- [ ] `PATCH /catalogs/{catalog_id}` - rename only; `currency` stays immutable because changing it re-denominates every price.
+
 ### Products
 
-- [x] `POST /products` - create a draft product. `201`.
+- [x] `POST /products` - create a draft product under an existing `catalog_id`. `201`; unknown catalog returns `404`.
 - [x] `GET /products` - list products in any status with `limit`/`offset` and optional repeated `status` filters.
 - [x] `GET /products/{product_id}` - fetch a product by id in any status, including variants.
 - [x] `PATCH /products/{product_id}` - partial update of `slug`, `name`, and `description`.
@@ -26,7 +34,7 @@ Status of the Catalog domain. Public reads and admin writes are in place; the re
 ### Variants
 
 - [x] `POST /products/{product_id}/variants` - add a variant to an existing product. `201`.
-- [x] `PATCH /products/{product_id}/variants/{variant_id}` - partial update of `sku`, `name`, `price`, `currency`, and `attributes`.
+- [x] `PATCH /products/{product_id}/variants/{variant_id}` - partial update of `sku`, `name`, `price`, and `attributes`. A `currency` field is rejected with `422`.
 - [x] `DELETE /products/{product_id}/variants/{variant_id}` - `204`.
 - [ ] Reject deleting the last variant of an active product.
 
@@ -46,7 +54,7 @@ Status of the Catalog domain. Public reads and admin writes are in place; the re
 
 - [ ] Add product context to `VariantResponse` (`product_id`, `product_name`, `product_slug`) if Cart needs it to render a line.
 - [ ] Decide whether the public `ProductResponse` should keep `status`, since it is always `"active"`.
-- [ ] Optional: filter the public product list by variant `currency` or price range.
+- [ ] Optional: filter the public product list by catalog currency or price range.
 
 ## Known gaps
 

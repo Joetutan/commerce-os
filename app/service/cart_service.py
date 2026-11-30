@@ -1,4 +1,3 @@
-from decimal import Decimal
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -6,13 +5,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.models.cart_model import Cart
 from app.repository.cart_repository import CartRepository
-from app.schemas.cart_schema import (
-    CartItemCreate,
-    CartItemResponse,
-    CartItemUpdate,
-    CartResponse,
-    CartVariantResponse,
-)
+from app.schemas.cart_schema import CartItemCreate, CartItemUpdate, CartResponse
 
 MAX_LINE_QUANTITY = 99
 
@@ -47,6 +40,15 @@ class CartService:
             )
 
         cart = self.get_cart(user_id)
+        cart_id = cart.id
+        catalog_id = variant.product.catalog_id
+
+        if not self.repository.bind_catalog(cart_id=cart_id, catalog_id=catalog_id):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cart belongs to another catalog",
+            )
+
         item = self.repository.get_item(cart_id=cart.id, variant_id=variant.id)
 
         if item is None:
@@ -59,6 +61,14 @@ class CartService:
                 self.repository.commit()
             except IntegrityError:
                 self.repository.rollback()
+                if not self.repository.bind_catalog(
+                    cart_id=cart_id, catalog_id=catalog_id
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Cart belongs to another catalog",
+                    )
+
                 if not self.repository.increment_item(
                     cart_id=cart.id,
                     variant_id=variant.id,
@@ -83,7 +93,9 @@ class CartService:
                 )
             self.repository.commit()
 
-        return self.cart_to_response(self.repository.get_cart_by_user(user_id=user_id))
+        return CartResponse.model_validate(
+            self.repository.get_cart_by_user(user_id=user_id)
+        )
 
     def update_item(
         self, user_id: UUID, item_id: UUID, data: CartItemUpdate
@@ -102,7 +114,9 @@ class CartService:
             )
 
         self.repository.commit()
-        return self.cart_to_response(self.repository.get_cart_by_user(user_id=user_id))
+        return CartResponse.model_validate(
+            self.repository.get_cart_by_user(user_id=user_id)
+        )
 
     def delete_item(self, user_id: UUID, item_id: UUID) -> None:
         cart = self.repository.get_cart_by_user(user_id=user_id)
@@ -115,35 +129,5 @@ class CartService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Cart item not found"
             )
+        self.repository.reset_catalog_if_empty(cart_id=cart.id)
         self.repository.commit()
-
-    def cart_to_response(self, cart: Cart) -> CartResponse:
-        items: list[CartItemResponse] = []
-        total_quantity = 0
-        subtotal = Decimal("0.00")
-        currency: str | None = None
-
-        for item in cart.items:
-            variant = item.variant
-            line_total = variant.price * item.quantity
-
-            total_quantity += item.quantity
-            subtotal += line_total
-            currency = currency or variant.currency
-
-            items.append(
-                CartItemResponse(
-                    id=item.id,
-                    quantity=item.quantity,
-                    line_total=line_total,
-                    variant=CartVariantResponse.model_validate(variant),
-                )
-            )
-
-        return CartResponse(
-            id=cart.id,
-            items=items,
-            total_quantity=total_quantity,
-            subtotal=subtotal,
-            currency=currency,
-        )

@@ -1,20 +1,20 @@
 # Cart Todo
 
-Phase one is implemented: one persistent cart per user, backed by Postgres, priced live from the catalog.
+Phase one is implemented: one persistent cart per user, backed by Postgres, priced live from the catalog, and bound to at most one catalog.
 
-Cart is pre-checkout intent. It does not reserve stock, and it does not integrate with Inventory or Orders yet.
+Cart is pre-checkout intent. It does not reserve stock; checkout lives in [`orders-todo.md`](orders-todo.md).
 
 ## Status
 
 | Piece | State |
 | --- | --- |
 | `Cart` / `CartItem` models | Done |
-| Alembic migration `ebc621a337d9` | Done |
+| Alembic migrations `ebc621a337d9`, `1eaef2e0039f` | Done |
 | Request/response schemas | Done |
-| `CartRepository` | Done |
-| `CartService` | Done |
+| `CartRepository` / `CartService` | Done |
+| Single-catalog binding | Done |
 | Routes mounted in `app/main.py` | Done |
-| Happy-path tests (`tests/test_cart_mvp.py`, 16) | Done |
+| Happy-path tests (`tests/test_cart_mvp.py`, 22) | Done |
 | Docs | Done |
 
 See [`sessions-and-concurrency.md`](sessions-and-concurrency.md) for the session, transaction, and race reasoning behind the implementation.
@@ -36,7 +36,7 @@ Out of scope:
 - Multiple carts, saved carts, and wishlists.
 - Price snapshots and price-change notices.
 - Inventory availability checks and reservations.
-- Checkout and cart-to-order conversion.
+- Multiple carts per user or per catalog.
 - Redis or client-side cart storage.
 - Idempotency keys for retried `POST` requests.
 - Multi-currency carts and currency conversion.
@@ -47,6 +47,7 @@ Out of scope:
 carts (
   id uuid pk,
   user_id uuid not null unique references users(id) on delete cascade,
+  catalog_id uuid null references catalogs(id) on delete restrict,
   created_at timestamptz not null,
   updated_at timestamptz not null
 )
@@ -65,6 +66,7 @@ cart_items (
 Rules:
 
 - One cart per user; `unique(user_id)`.
+- `catalog_id` is `NULL` while the cart is empty. The first add binds it to `variant.product.catalog_id`; the invariant is `no items <=> catalog_id IS NULL`.
 - The same variant added twice increments quantity instead of creating a second row; `unique(cart_id, variant_id)` is the conflict target.
 - The cart is created lazily on the first `GET`, `POST`, or `PATCH`; `DELETE` never creates one.
 - Do not store unit price, line total, or cart total; compute them from the catalog.
@@ -88,7 +90,7 @@ Status codes:
 | --- | --- |
 | `401` | Missing or invalid token |
 | `404` | Variant not found, cart not found, or item not found |
-| `409` | Line quantity would exceed `99` |
+| `409` | Line quantity would exceed `99`, or the variant belongs to another catalog |
 | `422` | Invalid `quantity` or payload |
 
 `PATCH` sets an absolute quantity in `1..99` and is idempotent. Use `DELETE` to remove a line; `quantity: 0` is rejected with `422`.
@@ -102,6 +104,7 @@ Mutations return the full cart, so the client never needs a follow-up `GET`.
 ```json
 {
   "id": "0f2c1d5e-2a3b-4c5d-8e9f-1a2b3c4d5e6f",
+  "catalog_id": "e842711a-3614-42de-87db-d3bde1dac959",
   "items": [
     {
       "id": "7f6e5d4c-3b2a-4190-8877-665544332211",
@@ -133,6 +136,7 @@ Empty cart:
 ```json
 {
   "id": "0f2c1d5e-2a3b-4c5d-8e9f-1a2b3c4d5e6f",
+  "catalog_id": null,
   "items": [],
   "total_quantity": 0,
   "subtotal": "0.00",
@@ -145,7 +149,8 @@ Notes:
 - `price`, `line_total`, and `subtotal` are computed at read time from `product_variants`.
 - `variant.attributes` is variant data; `variant.product` supplies only `id`, `slug`, and `name`.
 - `total_quantity` is the sum of quantities, not the number of lines.
-- `currency` is `null` on an empty cart and the first line's currency otherwise.
+- `catalog_id` is `null` while the cart is empty; every line shares the bound catalog.
+- `currency` is `null` on an empty cart and the bound catalog's currency otherwise.
 
 ## Business rules
 
@@ -154,8 +159,11 @@ Notes:
 - A line cannot exceed `99` units; the cap is enforced inside the atomic `UPDATE ... WHERE quantity + n <= 99`.
 - Only variants whose product is `active` can be added. Draft and archived products return `404`.
 - Existing lines remain visible if a product is later archived; they can still be updated or removed.
-- Phase one is single-currency. The cart derives `currency` from the first line and performs no conversion; checkout rejects a cart that mixes currencies. Multi-currency is deferred.
-- Totals are calculated in `CartService`, not on the ORM models.
+- A cart is single-catalog. The first add binds `catalog_id` to `variant.product.catalog_id`; a later add from another catalog returns `409`.
+- Binding compares catalog ids, not currencies: two catalogs that share a currency still conflict.
+- Removing the last line or checking out resets `catalog_id` to `NULL`, so an empty cart can start in another catalog.
+- Phase one is single-currency. The cart reports the catalog's currency and performs no conversion; checkout rejects a cart that mixes catalogs or currencies. Multi-currency is deferred.
+- Totals are calculated in `CartService`/the response schema, not on the ORM models.
 
 ## Implementation notes
 
@@ -163,7 +171,9 @@ Notes:
 - `CartRepository.increment_item` is an atomic SQL delta: `SET quantity = quantity + n WHERE ... AND quantity + n <= 99`.
 - `CartRepository.set_item_quantity` is an absolute `SET quantity = n`, scoped by `cart_id` and `item_id`.
 - `CartRepository.delete_item` is a bulk `DELETE` and reports matching rows via `rowcount`.
-- `CartService.add_item` inserts first; on the unique-pair race it rolls back and retries as an atomic increment.
+- `CartRepository.bind_catalog` is a compare-and-set: `UPDATE carts SET catalog_id = :cid WHERE id = :id AND (catalog_id IS NULL OR catalog_id = :cid)`. `rowcount == 0` means the cart belongs to another catalog.
+- `CartRepository.reset_catalog_if_empty` clears the binding when the last line is deleted; `clear_items` does the same during checkout.
+- `CartService.add_item` binds first, then inserts; on the unique-pair race it rolls back, re-binds, and retries as an atomic increment.
 - `CartService.create_cart` handles the `unique(user_id)` race by re-reading the winning cart.
 
 ## Tests
@@ -177,6 +187,7 @@ Notes:
 - Absolute `PATCH`, idempotent repeat, missing item, and missing cart.
 - `DELETE`, totals after removal, repeated delete, and missing cart.
 - Cross-user isolation for update and delete.
+- Catalog binding: first-add bind, cross-catalog `409`, same-currency/different-catalog `409`, reset on last delete, keep on partial delete, and re-bind after the cart empties.
 
 See [`testing.md`](testing.md) for the suite details.
 
@@ -188,12 +199,17 @@ See [`testing.md`](testing.md) for the suite details.
 - [x] Add `CartRepository` with cart lookup, item lookup, increment, set, delete, and insert.
 - [x] Add `CartService` with ownership, quantity, and currency rules.
 - [x] Add the routes and mount the router in `app/main.py`.
+- [x] Add nullable `carts.catalog_id` with FK, index, and a migration that backfills single-catalog carts.
+- [x] Bind the cart on first add, reject cross-catalog adds, and reset when the cart empties.
 - [x] Add happy-path tests: read empty cart, add item, increment, set quantity, delete, `401` without a token.
+- [x] Add catalog-binding tests: bind, conflict, same-currency conflict, and reset.
 - [x] Document the routes in `docs/testing.md` and this file.
 
 ## Decisions settled
 
 - Single currency in phase one; currency comes from the catalog, is never converted, and multi-currency is deferred.
+- Bind the cart to a catalog at first add, by catalog id rather than currency, and reject cross-catalog adds with `409`.
+- Reset the binding whenever the cart becomes empty so an empty cart is not locked to a store.
 - Create the cart lazily on the first request.
 - Maximum quantity per line is `99`.
 - Only active-product variants are addable; existing archived lines stay visible.
@@ -217,10 +233,11 @@ Proposed contract:
 | No cart | Decide between `204` (idempotent no-op) and `404 "Cart not found"` (matches per-item `DELETE`) |
 | Side effects | Never creates a cart; totals become empty on the next `GET` |
 
+`CartRepository.clear_items(cart_id)` already exists for checkout, is a bulk delete, and resets `carts.catalog_id`; the route and service method are still missing.
+
 Implementation sketch:
 
-- Add `CartRepository.clear_items(cart_id)` as a bulk `delete(CartItem).where(CartItem.cart_id == cart_id)` returning `rowcount > 0`.
-- Add `CartService.clear_cart(user_id)` that reads the cart without creating it, returns `False`/`404` per the chosen no-cart rule, and commits.
+- Expose `CartRepository.clear_items(cart_id)` through a `CartService.clear_cart(user_id)` that reads the cart without creating it, returns `False`/`404` per the chosen no-cart rule, and commits.
 - Add the route returning `status.HTTP_204_NO_CONTENT`.
 - Tests: `401` without a token; `204` with lines and an empty cart afterwards; repeat call behavior; another user's cart untouched.
 
@@ -237,7 +254,7 @@ Implementation sketch:
 
 ## Dependencies
 
-- Catalog: `ProductVariant` for price, currency, and attributes; `Product` for status and name/slug.
+- Catalog: `ProductVariant` for price and attributes; `Product` for status and name/slug; `Catalog` for the single pricing currency.
 - Auth: `get_current_user` for ownership.
 - Inventory: not required for phase one; availability checks are added at checkout later.
-- Orders: cart-to-order conversion is a later phase.
+- Orders: checkout consumes the cart; see [`orders-todo.md`](orders-todo.md).

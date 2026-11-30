@@ -1,18 +1,41 @@
 """Catalog tests covering the public product and variant workflow."""
 
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models.catalog_model import Product, ProductStatus, ProductVariant
+from app.models.catalog_model import (
+    Catalog,
+    Product,
+    ProductStatus,
+    ProductVariant,
+)
 from app.schemas.catalog_schema import ProductCreate, VariantCreate
 
 PRODUCTS_URL = "/api/v1/catalog/products"
 PRODUCT_URL = "/api/v1/catalog/product"
 VARIANT_URL = "/api/v1/catalog/variant"
+
+
+def _make_catalog(
+    db_session: Session,
+    *,
+    currency: str = "USD",
+    slug: str | None = None,
+) -> Catalog:
+    """Insert a catalog and return it."""
+    catalog = Catalog(
+        slug=slug or f"store-{uuid4()}",
+        name="Test Store",
+        currency=currency,
+    )
+    db_session.add(catalog)
+    db_session.commit()
+    return catalog
 
 
 def _create_product(
@@ -23,9 +46,12 @@ def _create_product(
     status: ProductStatus = ProductStatus.ACTIVE,
     sku: str | None = None,
     price: Decimal = Decimal("9.99"),
+    catalog: Catalog | None = None,
 ) -> Product:
     """Insert a product with one variant and return it."""
+    catalog = catalog or _make_catalog(db_session)
     product = Product(
+        catalog_id=catalog.id,
         slug=slug,
         name=name or slug.replace("-", " ").title(),
         status=status,
@@ -35,7 +61,6 @@ def _create_product(
             sku=sku or f"{slug.upper()}-1",
             name="Default",
             price=price,
-            currency="USD",
         )
     )
     db_session.add(product)
@@ -98,6 +123,7 @@ def test_get_product_returns_active_product(client, db_session) -> None:
     assert response.status_code == 200
     assert response.json() == {
         "id": str(product.id),
+        "catalog_id": str(product.catalog_id),
         "slug": "classic-tshirt",
         "name": "Classic T-Shirt",
         "description": None,
@@ -184,13 +210,17 @@ def test_get_variant_unknown_sku_returns_404(client) -> None:
 
 
 def test_product_create_normalizes_slug() -> None:
-    product = ProductCreate(slug="  Classic-TShirt  ", name="Classic T-Shirt")
+    product = ProductCreate(
+        catalog_id=uuid4(), slug="  Classic-TShirt  ", name="Classic T-Shirt"
+    )
 
     assert product.slug == "classic-tshirt"
 
 
 def test_product_create_allows_empty_variants() -> None:
-    product = ProductCreate(slug="classic-tshirt", name="Classic T-Shirt")
+    product = ProductCreate(
+        catalog_id=uuid4(), slug="classic-tshirt", name="Classic T-Shirt"
+    )
 
     assert product.slug == "classic-tshirt"
 
@@ -201,22 +231,22 @@ def test_variant_create_rejects_negative_price() -> None:
             sku="TS-1",
             name="Default",
             price=Decimal("-1.00"),
-            currency="USD",
         )
 
 
-def test_variant_create_rejects_lowercase_currency() -> None:
+def test_variant_create_rejects_a_currency_field() -> None:
     with pytest.raises(ValidationError):
         VariantCreate(
             sku="TS-1",
             name="Default",
             price=Decimal("1.00"),
-            currency="usd",
+            currency="USD",
         )
 
 
 def test_negative_price_violates_db_constraint(db_session) -> None:
-    product = Product(slug="bad-price", name="Bad Price")
+    catalog = _make_catalog(db_session)
+    product = Product(catalog_id=catalog.id, slug="bad-price", name="Bad Price")
     db_session.add(product)
     db_session.flush()
 
@@ -226,7 +256,6 @@ def test_negative_price_violates_db_constraint(db_session) -> None:
             sku="BAD-1",
             name="Bad",
             price=Decimal("-1.00"),
-            currency="USD",
         )
     )
 

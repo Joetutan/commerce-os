@@ -3,7 +3,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models.catalog_model import Product, ProductStatus, ProductVariant
+from app.models.catalog_model import Catalog, Product, ProductStatus, ProductVariant
 from app.schemas.catalog_schema import VariantCreate
 
 
@@ -11,14 +11,41 @@ class CatalogAdminRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
+    def create_catalog(self, *, slug: str, name: str, currency: str) -> Catalog:
+        catalog = Catalog(slug=slug, name=name, currency=currency)
+        self.db.add(catalog)
+        self.db.flush()
+        return catalog
+
+    def get_catalog_by_slug(self, slug: str) -> Catalog | None:
+        statement = select(Catalog).where(Catalog.slug == slug)
+        return self.db.scalar(statement)
+
+    def get_catalog_by_id(self, catalog_id: UUID) -> Catalog | None:
+        statement = select(Catalog).where(Catalog.id == catalog_id)
+        return self.db.scalar(statement)
+
+    def get_all_catalogs(self, limit: int, offset: int) -> tuple[list[Catalog], int]:
+        statement = (
+            select(Catalog)
+            .order_by(Catalog.name, Catalog.id)
+            .limit(limit)
+            .offset(offset)
+        )
+        items = list(self.db.scalars(statement).all())
+        total = self.db.scalar(select(func.count()).select_from(Catalog)) or 0
+        return items, total
+
     def create_product(
         self,
         *,
+        catalog_id: UUID,
         slug: str,
         name: str,
         description: str,
     ) -> Product:
         product = Product(
+            catalog_id=catalog_id,
             slug=slug,
             name=name,
             description=description,
@@ -33,7 +60,6 @@ class CatalogAdminRepository:
             sku=data.sku,
             name=data.name,
             price=data.price,
-            currency=data.currency,
             attributes=data.attributes,
         )
         product.variants.append(variant)
