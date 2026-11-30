@@ -1,5 +1,5 @@
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.models.catalog_model import Product, ProductStatus, ProductVariant
 
@@ -37,5 +37,6 @@ class CatalogRepository:
             select(ProductVariant)
             .join(ProductVariant.product)
             .where(ProductVariant.sku == sku, Product.status == ProductStatus.ACTIVE)
+            .options(selectinload(ProductVariant.product))
         )
         return self.db.scalar(statement)

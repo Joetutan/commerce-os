@@ -98,22 +98,31 @@ curl -sS "$BASE/api/v1/auth/me" -H "Authorization: Bearer $ALICE_TOKEN"
 Every product is created as `draft`; variants are added afterwards, then published or archived.
 `POST /products` does not accept nested variants — each one is added through its own route.
 
+### Catalogs
+
+A catalog owns exactly one currency; every product inherits it. Create one per currency.
+
+| Slug | Name | Currency |
+| --- | --- | --- |
+| `us-store` | US Store | USD |
+| `eu-store` | EU Store | EUR |
+
 ### Products
 
-| Slug | Name | Description | Final status |
-| --- | --- | --- | --- |
-| `classic-tee` | Classic Tee | Soft cotton crew neck | `active` |
-| `everyday-hoodie` | Everyday Hoodie | Fleece pullover hoodie | `draft` |
-| `vintage-cap` | Vintage Cap | Washed cotton cap | `active` |
-| `winter-scarf` | Winter Scarf | Wool blend scarf | `archived` |
-| `sample-mug` | Sample Mug | 350 ml ceramic mug | `active` |
-| `trail-sneaker` | Trail Sneaker | Lightweight trail sneaker | `active` |
+| Slug | Catalog | Name | Description | Final status |
+| --- | --- | --- | --- | --- |
+| `classic-tee` | `us-store` | Classic Tee | Soft cotton crew neck | `active` |
+| `everyday-hoodie` | `us-store` | Everyday Hoodie | Fleece pullover hoodie | `draft` |
+| `vintage-cap` | `us-store` | Vintage Cap | Washed cotton cap | `active` |
+| `winter-scarf` | `eu-store` | Winter Scarf | Wool blend scarf | `archived` |
+| `sample-mug` | `us-store` | Sample Mug | 350 ml ceramic mug | `active` |
+| `trail-sneaker` | `eu-store` | Trail Sneaker | Lightweight trail sneaker | `active` |
 
 `sample-mug` intentionally starts with no variants, so publishing it first returns `409`, then a variant is added and it is published.
 
 ### Variants
 
-| SKU | Product | Name | Price | Currency | Attributes |
+| SKU | Product | Name | Price | Catalog currency | Attributes |
 | --- | --- | --- | --- | --- | --- |
 | `TEE-BLK-S` | classic-tee | Black / Small | 19.99 | USD | `{"color":"black","size":"S"}` |
 | `TEE-BLK-M` | classic-tee | Black / Medium | 19.99 | USD | `{"color":"black","size":"M"}` |
@@ -126,6 +135,8 @@ Every product is created as `draft`; variants are added afterwards, then publish
 | `SNKR-WHT-42` | trail-sneaker | White / 42 | 89.00 | EUR | `{"color":"white","size":"42"}` |
 | `SNKR-BLK-42` | trail-sneaker | Black / 42 | 95.00 | EUR | `{"color":"black","size":"42"}` |
 
+Variants inherit their currency from the product's catalog. Do not send `currency` when creating or updating a variant; it is rejected with `422`.
+
 ---
 
 ## 3. Seed via the API
@@ -136,11 +147,22 @@ Run the whole block in one shell session so the ID variables survive.
 BASE=http://127.0.0.1:8000
 ADMIN_TOKEN="${ADMIN_TOKEN:?run the login step in section 1 first}"
 
-product() {
-  curl -sS -X POST "$BASE/api/v1/admin/catalog/products" \
+catalog() {
+  curl -sS -X POST "$BASE/api/v1/admin/catalog/catalogs" \
     -H "Authorization: Bearer $ADMIN_TOKEN" \
     -H 'Content-Type: application/json' \
     -d "$1" | jq -r .id
+}
+
+product() {
+  # $1 catalog id, $2 slug, $3 name, $4 description
+  curl -sS -X POST "$BASE/api/v1/admin/catalog/products" \
+    -H "Authorization: Bearer $ADMIN_TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d "$(jq -n --arg cid "$1" --arg slug "$2" --arg name "$3" \
+      --arg description "$4" \
+      '{catalog_id: $cid, slug: $slug, name: $name, description: $description}')" \
+    | jq -r .id
 }
 
 variant() {
@@ -151,33 +173,38 @@ variant() {
 }
 ```
 
-### Create products
+### Create catalogs and products
 
 ```bash
-TEE=$(product '{"slug":"classic-tee","name":"Classic Tee","description":"Soft cotton crew neck"}')
-HOODIE=$(product '{"slug":"everyday-hoodie","name":"Everyday Hoodie","description":"Fleece pullover hoodie"}')
-CAP=$(product '{"slug":"vintage-cap","name":"Vintage Cap","description":"Washed cotton cap"}')
-SCARF=$(product '{"slug":"winter-scarf","name":"Winter Scarf","description":"Wool blend scarf"}')
-MUG=$(product '{"slug":"sample-mug","name":"Sample Mug","description":"350 ml ceramic mug"}')
-SNEAKER=$(product '{"slug":"trail-sneaker","name":"Trail Sneaker","description":"Lightweight trail sneaker"}')
+USD_CATALOG=$(catalog '{"slug":"us-store","name":"US Store","currency":"USD"}')
+EUR_CATALOG=$(catalog '{"slug":"eu-store","name":"EU Store","currency":"EUR"}')
+
+TEE=$(product "$USD_CATALOG" classic-tee "Classic Tee" "Soft cotton crew neck")
+HOODIE=$(product "$USD_CATALOG" everyday-hoodie "Everyday Hoodie" "Fleece pullover hoodie")
+CAP=$(product "$USD_CATALOG" vintage-cap "Vintage Cap" "Washed cotton cap")
+MUG=$(product "$USD_CATALOG" sample-mug "Sample Mug" "350 ml ceramic mug")
+SCARF=$(product "$EUR_CATALOG" winter-scarf "Winter Scarf" "Wool blend scarf")
+SNEAKER=$(product "$EUR_CATALOG" trail-sneaker "Trail Sneaker" "Lightweight trail sneaker")
 ```
 
 ### Add variants
 
+Variants inherit the catalog currency and reject a `currency` field.
+
 ```bash
-variant "$TEE" '{"sku":"TEE-BLK-S","name":"Black / Small","price":"19.99","currency":"USD","attributes":{"color":"black","size":"S"}}'
-variant "$TEE" '{"sku":"TEE-BLK-M","name":"Black / Medium","price":"19.99","currency":"USD","attributes":{"color":"black","size":"M"}}'
-variant "$TEE" '{"sku":"TEE-WHT-M","name":"White / Medium","price":"21.50","currency":"USD","attributes":{"color":"white","size":"M"}}'
+variant "$TEE" '{"sku":"TEE-BLK-S","name":"Black / Small","price":"19.99","attributes":{"color":"black","size":"S"}}'
+variant "$TEE" '{"sku":"TEE-BLK-M","name":"Black / Medium","price":"19.99","attributes":{"color":"black","size":"M"}}'
+variant "$TEE" '{"sku":"TEE-WHT-M","name":"White / Medium","price":"21.50","attributes":{"color":"white","size":"M"}}'
 
-variant "$HOODIE" '{"sku":"HOODIE-GRY-M","name":"Grey / Medium","price":"49.00","currency":"USD","attributes":{"color":"grey","size":"M"}}'
-variant "$HOODIE" '{"sku":"HOODIE-NVY-L","name":"Navy / Large","price":"52.00","currency":"USD","attributes":{"color":"navy","size":"L"}}'
+variant "$HOODIE" '{"sku":"HOODIE-GRY-M","name":"Grey / Medium","price":"49.00","attributes":{"color":"grey","size":"M"}}'
+variant "$HOODIE" '{"sku":"HOODIE-NVY-L","name":"Navy / Large","price":"52.00","attributes":{"color":"navy","size":"L"}}'
 
-variant "$CAP" '{"sku":"CAP-NVY-OS","name":"Navy / One Size","price":"15.75","currency":"USD","attributes":{"color":"navy","size":"OS"}}'
+variant "$CAP" '{"sku":"CAP-NVY-OS","name":"Navy / One Size","price":"15.75","attributes":{"color":"navy","size":"OS"}}'
 
-variant "$SCARF" '{"sku":"SCARF-CML-OS","name":"Camel / One Size","price":"24.00","currency":"EUR","attributes":{"color":"camel","size":"OS"}}'
+variant "$SCARF" '{"sku":"SCARF-CML-OS","name":"Camel / One Size","price":"24.00","attributes":{"color":"camel","size":"OS"}}'
 
-variant "$SNEAKER" '{"sku":"SNKR-WHT-42","name":"White / 42","price":"89.00","currency":"EUR","attributes":{"color":"white","size":"42"}}'
-variant "$SNEAKER" '{"sku":"SNKR-BLK-42","name":"Black / 42","price":"95.00","currency":"EUR","attributes":{"color":"black","size":"42"}}'
+variant "$SNEAKER" '{"sku":"SNKR-WHT-42","name":"White / 42","price":"89.00","attributes":{"color":"white","size":"42"}}'
+variant "$SNEAKER" '{"sku":"SNKR-BLK-42","name":"Black / 42","price":"95.00","attributes":{"color":"black","size":"42"}}'
 ```
 
 ### Publish and archive
@@ -188,7 +215,7 @@ curl -sS -X PATCH "$BASE/api/v1/admin/catalog/products/$MUG/publish" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 
 # Add its variant, then publish.
-variant "$MUG" '{"sku":"MUG-CREAM-350","name":"Cream / 350 ml","price":"12.50","currency":"USD","attributes":{"color":"cream","capacity":"350ml"}}'
+variant "$MUG" '{"sku":"MUG-CREAM-350","name":"Cream / 350 ml","price":"12.50","attributes":{"color":"cream","capacity":"350ml"}}'
 
 for id in "$TEE" "$MUG" "$CAP" "$SNEAKER"; do
   curl -sS -X PATCH "$BASE/api/v1/admin/catalog/products/$id/publish" \
@@ -263,22 +290,22 @@ curl -sS -o /dev/null -w '%{http_code}\n' "$BASE/api/v1/admin/catalog/products" 
 
 ### Cart
 
-The cart is per customer and is created on the first cart request. Pick `ALICE_TOKEN` and US-dollar variants for the walkthrough. Phase one is single-currency: the dataset also contains EUR variants, and a cart that mixes currencies is rejected at checkout.
+The cart is per customer and is created on the first cart request. Pick `ALICE_TOKEN` and US-dollar variants for the walkthrough. A cart is bound to one catalog on its first add; adding a variant from another catalog returns `409`. The binding resets when the cart empties, so an empty cart can switch catalogs. Checkout revalidates the catalog and currency.
 
 ```bash
 TEE_VARIANT=$(curl -sS "$BASE/api/v1/catalog/variant/TEE-BLK-S" | jq -r .id)
 CAP_VARIANT=$(curl -sS "$BASE/api/v1/catalog/variant/CAP-NVY-OS" | jq -r .id)
 
-# First GET creates an empty cart.
+# First GET creates an empty cart; catalog_id is null until the first add.
 curl -sS "$BASE/api/v1/cart" -H "Authorization: Bearer $ALICE_TOKEN" \
-  | jq '{id, total_quantity, subtotal, currency, items}'
+  | jq '{id, catalog_id, total_quantity, subtotal, currency, items}'
 
-# Add two tees; POST is a delta.
+# Add two tees; POST is a delta and binds catalog_id to the tee's catalog.
 curl -sS -X POST "$BASE/api/v1/cart/items" \
   -H "Authorization: Bearer $ALICE_TOKEN" \
   -H 'Content-Type: application/json' \
   -d "{\"variant_id\":\"$TEE_VARIANT\",\"quantity\":2}" \
-  | jq '{total_quantity, subtotal, currency, items: [.items[] | {sku: .variant.sku, quantity, line_total}]}'
+  | jq '{catalog_id, total_quantity, subtotal, currency, items: [.items[] | {sku: .variant.sku, quantity, line_total}]}'
 
 # Add one cap; a second line appears.
 CART=$(curl -sS -X POST "$BASE/api/v1/cart/items" \
@@ -300,17 +327,39 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
   -X DELETE "$BASE/api/v1/cart/items/$TEE_ITEM" \
   -H "Authorization: Bearer $ALICE_TOKEN"
 # 204
+
+# A variant from another catalog is rejected while the cart is bound.
+EUR_VARIANT=$(curl -sS "$BASE/api/v1/catalog/variant/SNKR-WHT-42" | jq -r .id)
+curl -sS -o /dev/null -w '%{http_code}\n' \
+  -X POST "$BASE/api/v1/cart/items" \
+  -H "Authorization: Bearer $ALICE_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"variant_id\":\"$EUR_VARIANT\",\"quantity\":1}"
+# 409
+
+# Empty the cart, then the next add rebinds it to the EUR catalog.
+CAP_ITEM=$(echo "$CART" | jq -r '.items[] | select(.variant.sku=="CAP-NVY-OS") | .id')
+curl -sS -o /dev/null -w '%{http_code}\n' \
+  -X DELETE "$BASE/api/v1/cart/items/$CAP_ITEM" \
+  -H "Authorization: Bearer $ALICE_TOKEN"
+curl -sS -X POST "$BASE/api/v1/cart/items" \
+  -H "Authorization: Bearer $ALICE_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"variant_id\":\"$EUR_VARIANT\",\"quantity\":1}" \
+  | jq '{catalog_id, currency, items: [.items[] | .variant.sku]}'
 ```
 
 Expected checks:
 
 | Request | Expected |
 | --- | --- |
-| First `GET /cart` | `200`, `items: []`, `total_quantity: 0`, `subtotal: "0.00"`, `currency: null` |
-| Add `TEE-BLK-S` x2 | one line, `total_quantity: 2`, `subtotal: "39.98"`, `currency: "USD"` |
+| First `GET /cart` | `200`, `items: []`, `catalog_id: null`, `total_quantity: 0`, `subtotal: "0.00"`, `currency: null` |
+| Add `TEE-BLK-S` x2 | one line, `catalog_id` set, `total_quantity: 2`, `subtotal: "39.98"`, `currency: "USD"` |
 | Add `CAP-NVY-OS` x1 | two lines, `total_quantity: 3`, `subtotal: "55.73"` |
 | `PATCH` tee to `5` | `total_quantity: 6`, `subtotal: "115.70"` |
 | `DELETE` tee line | `204`; fetching returns only the cap |
+| Add `SNKR-WHT-42` (EUR) | `409` while the cart is bound to `us-store` |
+| `DELETE` the cap, then add `SNKR-WHT-42` | `200`; the empty cart rebinds and `currency` becomes `"EUR"` |
 | Add `quantity: 100` | `422` |
 | `GET /api/v1/catalog/variant/HOODIE-GRY-M` | `404` (draft product, so not addable to a cart) |
 | `GET /cart` with Bob's token | separate, empty cart |
@@ -346,7 +395,7 @@ curl -sS -X PATCH "$BASE/api/v1/admin/catalog/products/$TEE/variants/$VARIANT_ID
 ### Add and delete a throwaway variant
 
 ```bash
-EXTRA=$(variant "$TEE" '{"sku":"TEE-BLK-XL","name":"Black / XL","price":"19.99","currency":"USD","attributes":{"color":"black","size":"XL"}}')
+EXTRA=$(variant "$TEE" '{"sku":"TEE-BLK-XL","name":"Black / XL","price":"19.99","attributes":{"color":"black","size":"XL"}}')
 
 curl -sS -o /dev/null -w '%{http_code}\n' \
   -X DELETE "$BASE/api/v1/admin/catalog/products/$TEE/variants/$EXTRA" \
@@ -365,21 +414,23 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
 | Publish with no variants | create a product, publish immediately | `409` |
 | Invalid status filter | `?status=foo` | `422` |
 | Invalid slug | create with `"My Product"` | `422` |
-| Lowercase currency | variant with `"usd"` | `422` |
+| Unknown catalog | create a product with a random `catalog_id` | `404` |
+| Variant currency field | variant with `"currency":"USD"` | `422` (currency comes from the catalog) |
 
 ```bash
 curl -sS -X POST "$BASE/api/v1/admin/catalog/products" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"slug":"classic-tee","name":"Duplicate"}'
+  -d "$(jq -n --arg cid "$USD_CATALOG" \
+    '{catalog_id: $cid, slug: "classic-tee", name: "Duplicate"}')"
 
 curl -sS -X POST "$BASE/api/v1/admin/catalog/products/$CAP/variants" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"sku":"TEE-BLK-S","name":"Duplicate","price":"1.00","currency":"USD"}'
+  -d '{"sku":"TEE-BLK-S","name":"Duplicate","price":"1.00"}'
 ```
 
-Only send fields you intend to change in `PATCH` bodies; do not send `null` for `slug`, `name`, `sku`, `price`, or `currency`.
+Only send fields you intend to change in `PATCH` bodies; do not send `null` for `slug`, `name`, `sku`, or `price`.
 
 ---
 
@@ -395,6 +446,9 @@ delete from products
 where slug in ('classic-tee','everyday-hoodie','vintage-cap',
                'winter-scarf','sample-mug','trail-sneaker');
 
+delete from catalogs
+where slug in ('us-store','eu-store');
+
 delete from users
 where email in ('admin@example.com','alice@example.com','bob@example.com');
 "
@@ -406,5 +460,5 @@ Full dev reset (destroys every row in these tables):
 
 ```bash
 docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c \
-  "truncate table cart_items, carts, product_variants, products, users restart identity cascade;"
+  "truncate table cart_items, carts, product_variants, products, catalogs, users restart identity cascade;"
 ```

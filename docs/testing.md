@@ -35,20 +35,25 @@ Four suites run against a real Postgres database, from HTTP entry down to the sc
 | `test_product_create_normalizes_slug` | `ProductCreate` trims and lowercases the slug |
 | `test_product_create_allows_empty_variants` | `ProductCreate` does not require variants; they are added separately |
 | `test_variant_create_rejects_negative_price` | Negative prices fail schema validation |
-| `test_variant_create_rejects_lowercase_currency` | Currency must be three uppercase letters |
+| `test_variant_create_rejects_a_currency_field` | Variants cannot set `currency`; it comes from the catalog |
 | `test_negative_price_violates_db_constraint` | The database check constraint rejects negative prices |
 
-### Catalog admin (`tests/test_catalog_admin.py`, 5 tests)
+### Catalog admin (`tests/test_catalog_admin.py`, 10 tests)
 
 | Test | What it verifies |
 | --- | --- |
+| `test_create_list_and_get_catalog` | Catalog create returns `201`; list and detail work |
+| `test_catalog_currency_must_be_iso` | Unknown (`ZZZ`) and lowercase (`usd`) codes return `422` |
+| `test_duplicate_catalog_slug_returns_409` | Catalog slugs are unique |
+| `test_create_product_requires_an_existing_catalog` | Unknown `catalog_id` returns `404` |
 | `test_create_list_and_get_product` | Create returns `201` as a draft with no variants; admin list and detail work; drafts stay out of the public catalog |
 | `test_update_product` | `PATCH` updates only the supplied fields and leaves the slug alone |
-| `test_add_variant_and_publish` | Add variant returns `201`; publishing returns `active` and the product appears publicly |
+| `test_add_variant_and_publish` | Add variant returns `201` with the catalog currency; publishing returns `active` and the product appears publicly |
+| `test_variant_rejects_a_currency_override` | Sending `currency` on a variant returns `422` |
 | `test_update_and_delete_variant` | Variant `PATCH` updates price; `DELETE` returns `204` |
 | `test_archive_and_delete_product` | Archive sets `archived`; `DELETE` returns `204` and the detail then returns `404` |
 
-### Cart (`tests/test_cart_mvp.py`, 16 tests)
+### Cart (`tests/test_cart_mvp.py`, 22 tests)
 
 | Test | What it verifies |
 | --- | --- |
@@ -68,8 +73,53 @@ Four suites run against a real Postgres database, from HTTP entry down to the sc
 | `test_delete_item_removes_line_and_updates_totals` | `DELETE` returns `204`, totals recompute, and a repeated delete returns `404` |
 | `test_delete_without_a_cart_returns_404` | `DELETE` does not create a cart; it returns `404 "Cart not found"` |
 | `test_cart_is_scoped_to_the_authenticated_user` | One user cannot see, update, or delete another user's cart lines |
+| `test_add_binds_cart_to_the_variant_catalog` | The first add sets `catalog_id` from `variant.product.catalog_id` |
+| `test_add_from_another_catalog_returns_409` | Adding from a different catalog returns `409` and leaves the cart unchanged |
+| `test_binding_is_by_catalog_not_currency` | Two USD catalogs still conflict, proving the binding is by catalog id |
+| `test_delete_last_item_resets_the_catalog` | Removing the last line clears `catalog_id` and `currency` |
+| `test_delete_one_of_two_items_keeps_the_catalog` | Removing one of two lines keeps the catalog binding |
+| `test_emptied_cart_can_switch_catalogs` | After the cart empties, the next add may bind a different catalog |
 
 Money assertions normalize with `Decimal(str(value))`, so they hold whether FastAPI serializes `Decimal` as a string or a number.
+
+### Orders (`tests/test_order_mvp.py`, 16 tests)
+
+| Test | What it verifies |
+| --- | --- |
+| `test_order_routes_require_auth` | All four customer order routes return `401` without a token |
+| `test_checkout_creates_order_from_cart` | Checkout snapshots lines, totals, and currency, and consumes the cart |
+| `test_checkout_without_a_cart_returns_409` | Checkout with no cart returns `409 "Cart is empty"` |
+| `test_checkout_twice_returns_409` | The second checkout finds an empty cart |
+| `test_checkout_rejects_archived_product` | A product archived after the add blocks checkout |
+| `test_checkout_rejects_mixed_currency_cart` | A directly seeded mixed-currency cart is rejected at checkout |
+| `test_checkout_rejects_cart_mixing_catalogs` | A cart bound to one catalog rejects lines from another |
+| `test_checkout_resets_the_cart_catalog` | Checkout clears `catalog_id` with the items |
+| `test_list_orders_returns_newest_first_and_is_scoped` | `limit`/`offset`, newest-first order, and per-user scoping |
+| `test_list_orders_filters_by_status` | `?status=` filters; an unknown status returns `422` |
+| `test_get_order_returns_the_snapshot` | Changing the live product does not change an existing order |
+| `test_get_order_of_another_user_returns_404` | Another user's order and an unknown id both return `404` |
+| `test_cancel_pending_order_sets_status_and_timestamp` | Cancel sets `cancelled` and `cancelled_at` |
+| `test_cancel_non_pending_order_returns_409` | Only `pending` orders can be cancelled |
+| `test_cancel_twice_returns_409` | A cancelled order cannot be cancelled again |
+| `test_cancel_another_users_order_returns_404` | Cancelling another user's order is a `404` |
+
+### Orders admin (`tests/test_order_admin_mvp.py`, 16 tests)
+
+| Test | What it verifies |
+| --- | --- |
+| `test_admin_order_routes_require_admin` | No token returns `401`; a customer returns `403` on all three routes |
+| `test_list_orders_returns_every_users_orders_newest_first` | Admins see all users' orders, newest first |
+| `test_list_orders_returns_an_empty_page` | An empty table returns the expected envelope |
+| `test_list_orders_filters_by_status` | `?status=` filters; an unknown status returns `422` |
+| `test_list_orders_paginates` | `limit`/`offset` slice and echo in the envelope |
+| `test_get_order_returns_any_users_order` | Detail works across users and includes snapshotted items |
+| `test_get_unknown_order_returns_404` | Unknown id returns `404 "Order not found"` |
+| `test_transition_pending_to_confirmed` | Valid transition persists `confirmed` and returns it |
+| `test_transition_confirmed_to_fulfilled` | Valid transition persists `fulfilled` |
+| `test_transition_pending_to_cancelled_sets_timestamp` | Admin cancel sets `cancelled_at` |
+| `test_transition_rejects_invalid_moves` | `fulfilled → *`, `cancelled → *`, `pending → fulfilled`, and same-status moves return `409` (parametrized) |
+| `test_transition_unknown_order_returns_404` | Transitioning an unknown id returns `404` |
+| `test_transition_rejects_unknown_status` | An unknown target status returns `422` |
 
 ## Running the suite
 
@@ -103,6 +153,13 @@ Run the cart suite:
 uv run pytest tests/test_cart_mvp.py -q
 ```
 
+Run the order suites:
+
+```bash
+uv run pytest tests/test_order_mvp.py -q
+uv run pytest tests/test_order_admin_mvp.py -q
+```
+
 Run everything:
 
 ```bash
@@ -112,8 +169,9 @@ uv run pytest -q
 Expected:
 
 ```
-...............................................                          [100%]
-47 passed
+........................................................................ [ 80%]
+..................                                                       [100%]
+90 passed
 ```
 
 ## How the test database works
@@ -125,7 +183,7 @@ Expected:
 - Creates the test database if it does not exist.
 - Runs `alembic upgrade head` once per test session.
 - Overrides `JWT_SECRET`, `JWT_ALGORITHM`, and expiry for deterministic tests.
-- Truncates `cart_items`, `carts`, `product_variants`, `products`, and `users` before each test.
+- Truncates `order_items`, `orders`, `cart_items`, `carts`, `product_variants`, `products`, `catalogs`, and `users` before each test.
 - Provides `client` (TestClient) and `db_session` fixtures.
 
 The test database is separate from the development database. Tests never write to `commerce_db_dev`.

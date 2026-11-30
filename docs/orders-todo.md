@@ -1,6 +1,6 @@
 # Orders Todo
 
-Phase one is **planned**. Orders are the financial record of a purchase; the cart is only intent. Unlike the cart, an order snapshots product and pricing data at checkout time and keeps it immutable.
+Phase one is **implemented** (pending merge). Orders are the financial record of a purchase; the cart is only intent. Unlike the cart, an order snapshots product and pricing data at checkout time and keeps it immutable.
 
 Phase one is synchronous and database-only: no payment provider calls, no inventory reservation, no background jobs.
 
@@ -8,21 +8,21 @@ Phase one is synchronous and database-only: no payment provider calls, no invent
 
 | Piece | State |
 | --- | --- |
-| `Order` / `OrderItem` models | Planned |
-| Alembic migration | Planned |
-| Request/response schemas | Planned |
-| `OrderRepository` | Planned |
-| `OrderService` (checkout + lifecycle) | Planned |
-| Customer routes (`/api/v1/orders`) | Planned |
-| Admin routes (`/api/v1/admin/orders`) | Planned |
-| Integration tests (`tests/test_order_mvp.py`) | Planned |
-| Docs | This file; suite docs pending |
+| `Order` / `OrderItem` models | Done |
+| Alembic migration `2eb92c140db2` | Done |
+| Request/response schemas | Done |
+| `OrderRepository` / `OrderAdminRepository` | Done |
+| `OrderService` / `OrderAdminService` | Done |
+| Customer routes (`/api/v1/orders`) | Done |
+| Admin routes (`/api/v1/admin/orders`) | Done |
+| Integration tests `tests/test_order_mvp.py` (16) and `tests/test_order_admin_mvp.py` (16) | Done |
+| Docs | This file and [`testing.md`](testing.md) |
 
 See [`sessions-and-concurrency.md`](sessions-and-concurrency.md) for the session, transaction, and locking reasoning that the checkout step builds on.
 
 ## Architecture at a glance
 
-Everything implemented so far, plus the order pieces planned here. `*` marks code that this document adds; everything else already exists.
+The order slice is wired end to end. `*` marks the order-specific pieces.
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────┐
@@ -44,7 +44,7 @@ Everything implemented so far, plus the order pieces planned here. `*` marks cod
 │                                                                              │
 │  AuthService      CatalogService     CartService      OrderService *         │
 │                   CatalogAdminService                  ├─ checkout           │
-│                                                        └─ transition         │
+│                   OrderAdminService *                  └─ cancel             │
 └───────────────────────────────────┬──────────────────────────────────────────┘
                                     │
 ┌───────────────────────────────────▼──────────────────────────────────────────┐
@@ -52,7 +52,7 @@ Everything implemented so far, plus the order pieces planned here. `*` marks cod
 │                                                                              │
 │  UserRepository   CatalogRepository  CartRepository   OrderRepository *      │
 │                   CatalogAdminRepo    ├─ get_cart_for_update *               │
-│                                       └─ clear_items *                       │
+│                   OrderAdminRepo *    └─ clear_items *                       │
 └───────────────────────────────────┬──────────────────────────────────────────┘
                                     │
 ┌───────────────────────────────────▼──────────────────────────────────────────┐
@@ -63,7 +63,7 @@ Everything implemented so far, plus the order pieces planned here. `*` marks cod
 ┌───────────────────────────────────▼──────────────────────────────────────────┐
 │                                  PostgreSQL                                  │
 │                                                                              │
-│  users          products / product_variants                                  │
+│  users          catalogs / products / product_variants                      │
 │  carts / cart_items                    orders / order_items *                │
 └──────────────────────────────────────────────────────────────────────────────┘
 
@@ -81,9 +81,9 @@ POST /api/v1/orders
   │
   └─ OrderService.checkout(user_id)
        1. CartRepository.get_cart_for_update()      SELECT ... FOR UPDATE (locks the cart row)
-       2. validate: cart not empty, products active, one currency
+       2. validate: cart not empty, products active, one catalog and currency
        3. OrderRepository.create_order() + items     snapshot names, SKU, attributes, price
-       4. CartRepository.clear_items()               bulk DELETE of cart_items
+       4. CartRepository.clear_items()               DELETE cart_items, reset carts.catalog_id
        5. repository.commit()                        order exists, cart empty, or nothing changed
 ```
 
@@ -214,7 +214,7 @@ Why this differs from `cart_items`:
 BEGIN
   1. SELECT cart ... FOR UPDATE          -- serializes checkouts per user
   2. load items -> variant -> product
-  3. validate: non-empty, active products, single currency
+  3. validate: non-empty, active products, single catalog and currency
   4. INSERT orders    (status=pending, snapshots, totals)
   5. INSERT order_items (product/variant/price snapshots)
   6. DELETE cart_items WHERE cart_id = ...
@@ -227,7 +227,7 @@ Rules:
 - **Lock the cart row first.** Two concurrent checkouts for one user: the second waits on `FOR UPDATE`, then sees the cart already cleared and gets `409 "Cart is empty"`. This is the phase-one answer to a double-submitted checkout.
 - **Failure rolls back the whole thing.** No order row and no lost cart lines.
 - **Empty or missing cart -> `409`**, not `404`; there is nothing to check out.
-- **Revalidate at checkout.** A line added earlier may now point at an archived product or a changed price. Any inactive product -> `409`. A cart whose lines do not share one currency -> `409`. The order snapshots the current price.
+- **Revalidate at checkout.** A line added earlier may now point at an archived product or a changed price. Any inactive product -> `409`. A cart whose lines do not share one catalog or one currency -> `409`. The order snapshots the current price and the catalog currency.
 - **The cart row stays.** Only `cart_items` are deleted, so the next `GET /cart` returns the same empty cart.
 
 Future seam: inventory reservation slots in between step 3 and step 4; payment session creation happens after commit. Neither should require changing the route.
@@ -258,7 +258,7 @@ Status codes:
 | `401` | Missing or invalid token |
 | `403` | Non-admin calls an admin route |
 | `404` | Unknown order, or another user's order on a customer route |
-| `409` | Empty cart, inactive product at checkout, mixed currency, or invalid/stale transition |
+| `409` | Empty cart, inactive product at checkout, mixed catalog/currency, or invalid/stale transition |
 | `422` | Invalid payload, for example an unknown target status |
 
 Returning `404` for another user's order avoids leaking its existence.
@@ -312,7 +312,8 @@ Notes:
 
 - Checkout is cart-based only; there is no direct "create order with arbitrary lines" route.
 - The client never sends prices, totals, or currency.
-- Phase one is single-currency: the order snapshots `currency` from the catalog and performs no conversion. A cart that mixes currencies is rejected with `409`. Multi-currency is deferred.
+- A cart binds to one catalog on its first add; checkout revalidates every line against `carts.catalog_id`. Adding from another catalog returns `409`.
+- Phase one is single-currency: the order snapshots `currency` from the catalog and performs no conversion. A cart that mixes catalogs or currencies is rejected with `409`. Multi-currency is deferred.
 - An order starts as `pending`.
 - Only the owning customer can read or cancel their order.
 - Customers can cancel only while `pending`; admins can cancel `pending` or `confirmed`.
@@ -321,50 +322,36 @@ Notes:
 - Deleting an order is not exposed; `DELETE` is deferred.
 - Totals and state transitions are calculated/validated in `OrderService`, not on ORM models.
 
-## Implementation notes (planned)
+## Implementation notes
 
 - `OrderRepository` mirrors `CartRepository`: it flushes, the service commits, and bulk writes report success through `rowcount`.
 - `CartRepository.get_cart_for_update` is a new read used only by checkout; it applies `with_for_update()` to the `carts` row.
-- `CartRepository.clear_items` is a bulk `DELETE`, called inside the checkout transaction.
-- `OrderService.checkout` loads the cart, validates, inserts the order and items, clears the cart, then commits once.
-- `OrderService.transition` uses the conditional `UPDATE ... WHERE status = expected` pattern.
-- `order_to_response` reads snapshots only, so it cannot trigger catalog joins.
+- `CartRepository.clear_items` deletes the lines and resets `carts.catalog_id` inside the checkout transaction.
+- `OrderService.checkout` loads the cart, validates the catalog and currency, inserts the order and items, clears the cart, then commits once.
+- `OrderService.cancel_order` and `OrderAdminService.transition_order` use the conditional `UPDATE ... WHERE status = expected` pattern.
+- `OrderResponse.model_validate(order)` maps the snapshots via `from_attributes`; `line_total` and `total_quantity` are computed fields, so it never reads the live catalog.
 - Existing clients of the cart see no change; checkout is additive.
 
-## Tests (planned)
+## Tests
 
-`tests/test_order_mvp.py`:
+`tests/test_order_mvp.py` (16) covers the customer flow: auth, checkout totals and snapshots, empty/double checkout, archived product, mixed catalog/currency, cart reset, list/pagination/filtering, detail scoping, and cancel rules.
 
-- `401` on all customer and admin routes without a token.
-- Empty cart checkout returns `409` and creates no order.
-- Happy-path checkout returns `201`, `pending`, correct totals, and an empty cart afterwards.
-- Snapshot isolation: change the price or archive the product after checkout, then read the order.
-- Deleting a product after checkout keeps the order readable.
-- A mixed-currency cart is rejected.
-- A cart line whose product became inactive is rejected.
-- Two users get isolated orders and cannot read or cancel each other's.
-- List pagination and newest-first ordering.
-- Unknown order id returns `404`.
-- Cancel `pending` succeeds; a repeat cancel or cancelling `fulfilled` returns `409`.
-- Admin `pending -> confirmed -> fulfilled` succeeds.
-- Admin `pending -> fulfilled` returns `409`.
-- A customer calling an admin route gets `403`.
-- Database constraints reject `quantity <= 0` and negative totals.
+`tests/test_order_admin_mvp.py` (16) covers admin list/detail/transition: `401`/`403`, all-user listing, filters, pagination, valid transitions, `cancelled_at`, invalid moves, and unknown orders/statuses.
 
 Race coverage (two sessions plus a barrier) is tracked in [`testing-waitlist.md`](testing-waitlist.md).
 
 ## Tasks
 
-- [ ] Add `Order` and `OrderItem` models with status enum, constraints, and index.
-- [ ] Add the Alembic migration and import the model in `migrations/env.py`.
-- [ ] Add `OrderResponse`, `OrderItemResponse`, `OrderListResponse`, and `OrderTransition` schemas.
-- [ ] Add `OrderRepository` with create, read, list, and conditional transition.
-- [ ] Add `CartRepository.get_cart_for_update` and `clear_items`.
-- [ ] Add `OrderService` with checkout, read/list, cancel, and transition.
-- [ ] Add customer routes and mount them in `app/main.py`.
-- [ ] Add admin routes behind `require_admin`.
-- [ ] Add `tests/test_order_mvp.py` and update the conftest truncate list.
-- [ ] Update `docs/testing.md`, `docs/testing-waitlist.md`, `docs/sessions-and-concurrency.md`, `README.md`, and `docs/manual-test-data.md`.
+- [x] Add `Order` and `OrderItem` models with status enum, constraints, and index.
+- [x] Add the Alembic migration and import the model in `migrations/env.py`.
+- [x] Add `OrderResponse`, `OrderItemResponse`, `OrderPageResponse`, and `OrderTransition` schemas.
+- [x] Add `OrderRepository` and `OrderAdminRepository` with create, read, list, and conditional transition.
+- [x] Add `CartRepository.get_cart_for_update` and `clear_items`.
+- [x] Add `OrderService` and `OrderAdminService` with checkout, read/list, cancel, and transition.
+- [x] Add customer routes and mount them in `app/main.py`.
+- [x] Add admin routes behind `require_admin`.
+- [x] Add `tests/test_order_mvp.py`, `tests/test_order_admin_mvp.py`, and update the conftest truncate list.
+- [x] Update `docs/testing.md`, `docs/sessions-and-concurrency.md`, `README.md`, and `docs/manual-test-data.md`.
 
 ## Decisions settled
 
@@ -372,6 +359,7 @@ Race coverage (two sessions plus a barrier) is tracked in [`testing-waitlist.md`
 - `SET NULL` FKs plus snapshots for product, variant, and user.
 - Order lifecycle: `pending -> confirmed -> fulfilled`, with `cancelled` reachable from `pending` and `confirmed`.
 - Payment stays a separate axis and is deferred.
+- A cart binds to one catalog on first add and resets to `NULL` when empty; checkout revalidates every line against it.
 - Phase one is single-currency; currency is snapshotted from the catalog, never converted, and mixed carts are rejected.
 - Checkout takes no body and always starts from the current cart.
 - Customer cancel is limited to `pending`.

@@ -31,7 +31,7 @@ def get_cart(
     service: Annotated[CartService, Depends(get_cart_service)],
 ) -> CartResponse:
     cart = service.get_cart(user_id=user.id)
-    return service.cart_to_response(cart=cart)
+    return CartResponse.model_validate(cart)
 
 
 @router.post(

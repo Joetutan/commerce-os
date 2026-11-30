@@ -12,7 +12,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.configs.db_connection import Base
-from app.models.catalog_model import ProductVariant
+from app.models.catalog_model import Catalog, ProductVariant
 
 
 class Cart(Base):
@@ -23,6 +23,9 @@ class Cart(Base):
     )
     user_id: Mapped[UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    catalog_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("catalogs.id", ondelete="RESTRICT"), index=True, nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -40,6 +43,8 @@ class Cart(Base):
         cascade="all, delete-orphan",
         lazy="selectin",
     )
+
+    catalog: Mapped[Catalog | None] = relationship(lazy="selectin")
 
 
 class CartItem(Base):

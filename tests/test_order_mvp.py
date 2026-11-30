@@ -8,7 +8,8 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.configs.auth_security import security
-from app.models.catalog_model import Product, ProductStatus, ProductVariant
+from app.models.cart_model import Cart, CartItem
+from app.models.catalog_model import Catalog, Product, ProductStatus, ProductVariant
 from app.models.order_model import Order, OrderStatus
 from app.models.user_model import User
 
@@ -37,19 +38,23 @@ def _headers(user: User) -> dict[str, str]:
 
 
 def _variant(sku: str, name: str, price: str, **attributes: str) -> ProductVariant:
-    """Build a USD variant."""
+    """Build a product variant; currency comes from its catalog."""
     return ProductVariant(
         sku=sku,
         name=name,
         price=Decimal(price),
-        currency="USD",
         attributes=attributes,
     )
 
 
 def _make_catalog(db_session: Session) -> dict:
-    """Create an active product with two variants."""
+    """Create a USD catalog with an active product and two variants."""
+    catalog = Catalog(slug="us-store", name="US Store", currency="USD")
+    db_session.add(catalog)
+    db_session.commit()
+
     product = Product(
+        catalog_id=catalog.id,
         slug="classic-tee",
         name="Classic Tee",
         status=ProductStatus.ACTIVE,
@@ -63,7 +68,7 @@ def _make_catalog(db_session: Session) -> dict:
     db_session.add(product)
     db_session.commit()
     tee, cap = product.variants
-    return {"product": product, "tee": tee, "cap": cap}
+    return {"catalog": catalog, "product": product, "tee": tee, "cap": cap}
 
 
 def _add_to_cart(client, headers, variant_id, quantity: int = 1):
@@ -80,6 +85,19 @@ def _add_to_cart(client, headers, variant_id, quantity: int = 1):
 def _checkout(client, headers):
     """POST a checkout request."""
     return client.post(CHECKOUT_URL, headers=headers)
+
+
+def _seed_cart(db_session, user, lines, *, catalog_id=None) -> Cart:
+    """Insert a cart directly, bypassing the add-item catalog guard."""
+    cart = Cart(user_id=user.id, catalog_id=catalog_id)
+    db_session.add(cart)
+    db_session.flush()
+    for variant, quantity in lines:
+        db_session.add(
+            CartItem(cart_id=cart.id, variant_id=variant.id, quantity=quantity)
+        )
+    db_session.commit()
+    return cart
 
 
 def _checkout_order(client, headers, variant_id, quantity: int = 1) -> dict:
@@ -193,6 +211,82 @@ def test_checkout_rejects_archived_product(
 
     assert response.status_code == 409
     assert response.json()["detail"] == "Item TEE-BLK-S is no longer available"
+
+
+def _make_eur_variant(db_session) -> ProductVariant:
+    """Create an active EUR product with one variant and return the variant."""
+    catalog = Catalog(slug="eu-store", name="EU Store", currency="EUR")
+    db_session.add(catalog)
+    db_session.commit()
+
+    product = Product(
+        catalog_id=catalog.id,
+        slug="classic-cap-eu",
+        name="Classic Cap (EU)",
+        status=ProductStatus.ACTIVE,
+    )
+    product.variants.append(
+        _variant(
+            "CAP-EUR-OS",
+            "Navy / One Size (EUR)",
+            "14.50",
+            color="navy",
+            size="OS",
+        )
+    )
+    db_session.add(product)
+    db_session.commit()
+    return product.variants[0]
+
+
+def test_checkout_rejects_mixed_currency_cart(
+    client, headers, customer, catalog, db_session
+) -> None:
+    eur = _make_eur_variant(db_session)
+
+    # Bypass the add-item guard: a legacy cart can still hold mixed lines.
+    _seed_cart(db_session, customer, [(catalog["tee"], 1), (eur, 1)])
+
+    response = _checkout(client, headers)
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Cart mixes currencies"
+
+    # The guard fires before any write: no order exists and the cart is intact.
+    assert client.get(ORDERS_URL, headers=headers).json()["total"] == 0
+    assert len(client.get(CART_URL, headers=headers).json()["items"]) == 2
+
+
+def test_checkout_rejects_cart_mixing_catalogs(
+    client, headers, customer, catalog, db_session
+) -> None:
+    eur = _make_eur_variant(db_session)
+
+    # The cart is bound to the USD catalog but contains an EUR line.
+    _seed_cart(
+        db_session,
+        customer,
+        [(catalog["tee"], 1), (eur, 1)],
+        catalog_id=catalog["catalog"].id,
+    )
+
+    response = _checkout(client, headers)
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Cart mixes catalogs"
+    assert client.get(ORDERS_URL, headers=headers).json()["total"] == 0
+
+
+def test_checkout_resets_the_cart_catalog(client, headers, catalog) -> None:
+    body = _add_to_cart(client, headers, catalog["tee"].id).json()
+    assert body["catalog_id"] == str(catalog["catalog"].id)
+
+    assert _checkout(client, headers).status_code == 201
+
+    cart = client.get(CART_URL, headers=headers).json()
+    assert cart["catalog_id"] is None
+    assert cart["currency"] is None
+    assert cart["items"] == []
 
 
 def test_list_orders_returns_newest_first_and_is_scoped(

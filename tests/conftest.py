@@ -102,7 +102,7 @@ def _clean_database(_migrate_test_database: None) -> None:
         connection.execute(
             text(
                 "TRUNCATE TABLE order_items, orders, cart_items, carts, "
-                "product_variants, products, users RESTART IDENTITY CASCADE"
+                "product_variants, products, catalogs, users RESTART IDENTITY CASCADE"
             )
         )
 

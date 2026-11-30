@@ -8,7 +8,7 @@ from app.models.order_model import Order, OrderItem, OrderStatus
 from app.models.user_model import User
 from app.repository.cart_repository import CartRepository
 from app.repository.order_repository import OrderRepository
-from app.schemas.order_schema import OrderItemResponse, OrderResponse, PaginatedOrders
+from app.schemas.order_schema import OrderPageResponse, OrderResponse
 
 
 class OrderService:
@@ -20,12 +20,12 @@ class OrderService:
 
     def list_orders(
         self, user: User, status: OrderStatus | None, limit: int, offset: int
-    ) -> PaginatedOrders:
+    ) -> OrderPageResponse:
         items, total = self.order_repository.get_orders(
             user_id=user.id, status=status, limit=limit, offset=offset
         )
-        orders = [self.order_to_response(item) for item in items]
-        return PaginatedOrders(
+        orders = [OrderResponse.model_validate(item) for item in items]
+        return OrderPageResponse(
             items=orders,
             total=total,
             limit=limit,
@@ -40,7 +40,7 @@ class OrderService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Order not found"
             )
-        return self.order_to_response(order)
+        return OrderResponse.model_validate(order)
 
     def cancel_order(self, user_id: UUID, order_id: UUID) -> OrderResponse:
         order = self.order_repository.get_order_by_id(
@@ -69,7 +69,7 @@ class OrderService:
 
         self.order_repository.commit()
 
-        return self.order_to_response(
+        return OrderResponse.model_validate(
             self.order_repository.get_order_by_id(user_id=user_id, order_id=order_id)
         )
 
@@ -84,11 +84,22 @@ class OrderService:
         items: list[OrderItem] = []
         subtotal = Decimal("0.00")
         currency: str | None = None
+        catalog_id = cart.catalog_id
 
         for item in cart.items:
             variant = item.variant
+            if catalog_id is not None and variant.product.catalog_id != catalog_id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT, detail="Cart mixes catalogs"
+                )
+
             if currency is None:
                 currency = variant.currency
+            elif variant.currency != currency:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Cart mixes currencies",
+                )
 
             if variant.product.status != ProductStatus.ACTIVE:
                 raise HTTPException(
@@ -125,36 +136,4 @@ class OrderService:
         self.order_repository.create_order(new_order)
         self.cart_repository.clear_items(cart_id=cart.id)
         self.order_repository.commit()
-        return self.order_to_response(new_order)
-
-    def order_to_response(self, order: Order) -> OrderResponse:
-        items: list[OrderItemResponse] = []
-        total_quantity = 0
-
-        for item in order.items:
-            line_total = item.unit_price * item.quantity
-            total_quantity += item.quantity
-            items.append(
-                OrderItemResponse(
-                    id=item.id,
-                    product_slug=item.product_slug,
-                    product_name=item.product_name,
-                    variant_sku=item.variant_sku,
-                    attributes=item.attributes,
-                    unit_price=item.unit_price,
-                    quantity=item.quantity,
-                    line_total=line_total,
-                )
-            )
-
-        return OrderResponse(
-            id=order.id,
-            status=order.status,
-            currency=order.currency,
-            subtotal=order.subtotal,
-            total=order.total,
-            total_quantity=total_quantity,
-            created_at=order.created_at,
-            cancelled_at=order.cancelled_at,
-            items=items,
-        )
+        return OrderResponse.model_validate(new_order)

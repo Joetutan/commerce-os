@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 
 from app.models.order_model import OrderStatus
 
@@ -15,8 +15,12 @@ class OrderItemResponse(BaseModel):
     attributes: dict[str, str]
     unit_price: Decimal
     quantity: int
-    line_total: Decimal
     model_config = {"from_attributes": True}
+
+    @computed_field
+    @property
+    def line_total(self) -> Decimal:
+        return self.unit_price * self.quantity
 
 
 class OrderResponse(BaseModel):
@@ -25,14 +29,18 @@ class OrderResponse(BaseModel):
     currency: str
     subtotal: Decimal
     total: Decimal
-    total_quantity: int
     created_at: datetime
     cancelled_at: datetime | None
     items: list[OrderItemResponse]
     model_config = {"from_attributes": True}
 
+    @computed_field
+    @property
+    def total_quantity(self) -> int:
+        return sum(item.quantity for item in self.items)
 
-class PaginatedOrders(BaseModel):
+
+class OrderPageResponse(BaseModel):
     items: list[OrderResponse]
     total: int
     limit: int

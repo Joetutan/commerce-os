@@ -26,11 +26,51 @@ class ProductStatus(StrEnum):
     ARCHIVED = "archived"
 
 
+class Catalog(Base):
+    """A selling context with exactly one pricing currency.
+
+    Every product belongs to one catalog, so every variant in that catalog is
+    priced in `currency`. Currency is never stored per variant.
+    """
+
+    __tablename__ = "catalogs"
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(currency) = 3", name="ck_catalogs_currency_length"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, default=uuid4
+    )
+    slug: Mapped[str] = mapped_column(
+        String(255), unique=True, index=True, nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    products: Mapped[list["Product"]] = relationship(back_populates="catalog")
+
+
 class Product(Base):
     __tablename__ = "products"
 
     id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), primary_key=True, default=uuid4
+    )
+    catalog_id: Mapped[UUID] = mapped_column(
+        ForeignKey("catalogs.id", ondelete="RESTRICT"), index=True, nullable=False
     )
     slug: Mapped[str] = mapped_column(
         String(255), unique=True, index=True, nullable=False
@@ -65,6 +105,9 @@ class Product(Base):
     variants: Mapped[list["ProductVariant"]] = relationship(
         back_populates="product", cascade="all, delete-orphan", lazy="selectin"
     )
+    catalog: Mapped["Catalog"] = relationship(
+        back_populates="products", lazy="selectin"
+    )
 
 
 class ProductVariant(Base):
@@ -84,7 +127,6 @@ class ProductVariant(Base):
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    currency: Mapped[str] = mapped_column(String(3), nullable=False)
     attributes: Mapped[dict[str, str]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default="{}"
     )
@@ -101,3 +143,12 @@ class ProductVariant(Base):
     )
 
     product: Mapped[Product] = relationship(back_populates="variants")
+
+    @property
+    def currency(self) -> str:
+        """
+        Pricing currency, owned by the product's catalog.
+        Kept as a property so response schemas and the checkout snapshot keep
+        reading `variant.currency` without duplicating the value in a column.
+        """
+        return self.product.catalog.currency

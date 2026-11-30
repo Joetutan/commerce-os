@@ -56,13 +56,13 @@ CI runs lint, format checks, and tests on Python 3.13 and 3.14.
 
 See [`docs/dev-cheatsheet.md`](docs/dev-cheatsheet.md) for the full daily toolbox: settings, Docker, SQLAlchemy, Alembic, testing, auth checks, and troubleshooting.
 
-Testing: [`docs/testing.md`](docs/testing.md) covers the auth, catalog, catalog admin, and cart suites; [`docs/testing-waitlist.md`](docs/testing-waitlist.md) tracks future coverage.
+Testing: [`docs/testing.md`](docs/testing.md) covers the auth, catalog, catalog admin, cart, order, and order admin suites; [`docs/testing-waitlist.md`](docs/testing-waitlist.md) tracks future coverage.
 
 Catalog: [`docs/catalog-todo.md`](docs/catalog-todo.md) tracks the remaining catalog follow-ups.
 
 Cart: [`docs/cart-todo.md`](docs/cart-todo.md) documents phase one.
 
-Orders: [`docs/orders-todo.md`](docs/orders-todo.md) plans checkout and lifecycle.
+Orders: [`docs/orders-todo.md`](docs/orders-todo.md) documents checkout, lifecycle, and the admin transitions.
 
 Sessions: [`docs/sessions-and-concurrency.md`](docs/sessions-and-concurrency.md) maps request-scoped sessions, transaction boundaries, and the concurrency trade-offs behind the cart.
 
@@ -91,9 +91,11 @@ Set in `.env` (git-ignored):
   - [x] `carts` and `cart_items` models + migration
   - [x] Cart routes: read, add, update, remove
   - [x] Live pricing and totals
+  - [x] Single-catalog binding
   - [x] Cart happy-path tests
-- [ ] Orders and checkout (convert cart to order)
-- [ ] Order state machine
+- [x] Orders and checkout (convert cart to order)
+- [x] Order state machine, ordering, and cancel
+- [x] Admin order list, detail, and transition
 - [ ] Inventory stock levels
 - [ ] Inventory reservations
 - [ ] Provider integration and webhooks

@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.cart_model import Cart, CartItem
@@ -23,6 +23,23 @@ class CartRepository:
             .execution_options(populate_existing=True)
         )
         return self.db.scalar(statement)
+
+    def bind_catalog(self, cart_id: UUID, catalog_id: UUID) -> bool:
+        """Bind an unbound cart, or confirm it already belongs to `catalog_id`.
+
+        The `IS NULL` branch makes the first add a compare-and-set; the
+        equality branch allows repeat adds from the same catalog. A cart
+        bound to another catalog matches no row.
+        """
+        statement = (
+            update(Cart)
+            .where(
+                Cart.id == cart_id,
+                or_(Cart.catalog_id.is_(None), Cart.catalog_id == catalog_id),
+            )
+            .values(catalog_id=catalog_id)
+        )
+        return self.db.execute(statement).rowcount > 0
 
     def create_cart(self, user_id: UUID) -> Cart:
         cart = Cart(user_id=user_id)
@@ -85,12 +102,19 @@ class CartRepository:
 
     def clear_items(self, cart_id: UUID) -> None:
         self.db.execute(delete(CartItem).where(CartItem.cart_id == cart_id))
+        self.db.execute(update(Cart).where(Cart.id == cart_id).values(catalog_id=None))
 
     def delete_item(self, cart_id: UUID, item_id: UUID) -> bool:
         statement = delete(CartItem).where(
             CartItem.cart_id == cart_id, CartItem.id == item_id
         )
         return self.db.execute(statement).rowcount > 0
+
+    def reset_catalog_if_empty(self, cart_id: UUID) -> None:
+        has_items = select(CartItem.id).where(CartItem.cart_id == cart_id).exists()
+        self.db.execute(
+            update(Cart).where(Cart.id == cart_id, ~has_items).values(catalog_id=None)
+        )
 
     def insert_item(self, cart_id: UUID, variant_id: UUID, quantity: int) -> CartItem:
         item = CartItem(cart_id=cart_id, variant_id=variant_id, quantity=quantity)

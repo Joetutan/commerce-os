@@ -286,6 +286,19 @@ WHERE cart_id = ... AND variant_id = ... AND quantity + 2 <= 99;
 
 `POST /cart/items` is a delta by design ("add 2 more"), so a retried request double-adds. That is acceptable for phase one; idempotency keys belong with Orders, where a duplicate means a duplicate charge. `PATCH /cart/items/{item_id}` uses an absolute quantity and is naturally idempotent.
 
+### 6.6 Catalog binding
+
+A cart may hold lines from only one catalog. A Python `if cart.catalog_id is None` followed by a write has the same two-writer race as the quantity cap, so the bind is a compare-and-set:
+
+```sql
+UPDATE carts
+SET catalog_id = :catalog_id
+WHERE id = :cart_id
+  AND (catalog_id IS NULL OR catalog_id = :catalog_id);
+```
+
+`rowcount == 0` means the cart already belongs to another catalog; return `409`. The first add wins, and a repeat add from the same catalog still matches. The binding is compared by catalog id, not currency, and is reset when the cart empties (`no items <=> catalog_id IS NULL`).
+
 ---
 
 ## 7. Decisions and why
@@ -301,6 +314,7 @@ WHERE cart_id = ... AND variant_id = ... AND quantity + 2 <= 99;
 | `unique(cart_id, variant_id)` | One line per variant per cart; also provides the conflict target for a future upsert. |
 | Insert-first, retry as increment | Readable happy path; the rare race is explicit in the `except`. |
 | Totals computed at read time | No denormalized price or total columns to go stale; catalog is the source of truth. |
+| Catalog binding at first add | The variant supplies the catalog; comparing ids (not currencies) rejects two same-currency catalogs that price differently. |
 | Single-currency assumption | Phase one is single-currency: currency is snapshotted from the catalog, never converted, and mixed carts are rejected at checkout. Multi-currency is deferred. |
 | `GET /cart` may create | Simpler than a nullable cart id; idempotent in effect, but not a "safe" HTTP method. |
 | `POST` is a delta, `PATCH` is absolute | Matches user intent: "add two more" versus "make it two". `PATCH` is replay-safe; `POST` is not. |
@@ -313,7 +327,7 @@ WHERE cart_id = ... AND variant_id = ... AND quantity + 2 <= 99;
 
 | Not doing yet | When it matters |
 | --- | --- |
-| `SELECT ... FOR UPDATE` on the cart | If increments must be strictly serialized rather than atomic per row. |
+| Cart-row lock for increments | Checkout already locks the cart row; per-line increments stay atomic instead. |
 | `ON CONFLICT DO UPDATE` upsert | If the insert/retry branch becomes noisy, or for reservations. |
 | `Idempotency-Key` storage | Orders/checkout, where retries must not duplicate side effects. |
 | `SERIALIZABLE` isolation | Only for multi-row invariants that constraints cannot express. |
@@ -342,8 +356,8 @@ When adding a route or a repository method:
 
 - API tests use `TestClient`, which runs the real `get_db`; `tests/conftest.py` truncates tables before each test.
 - `db_session` creates a separate `Session` for direct assertions. It uses its own connection, so it only sees committed state.
-- The truncate list is explicit: `cart_items, carts, product_variants, products, users`, with `RESTART IDENTITY CASCADE`.
-- Cart coverage lives in `tests/test_cart_mvp.py` (16 tests). It exercises the delta/absolute split at the API level:
+- The truncate list is explicit: `order_items, orders, cart_items, carts, product_variants, products, catalogs, users`, with `RESTART IDENTITY CASCADE`.
+- Cart coverage lives in `tests/test_cart_mvp.py` (22 tests); order coverage is in `tests/test_order_mvp.py` (16) and `tests/test_order_admin_mvp.py` (16). The cart suite exercises the delta/absolute split at the API level:
 
 ```python
 # delta: two calls add twice
@@ -369,7 +383,7 @@ Reproducing the true interleaved race needs two sessions/threads and a barrier b
 - `cart_id` carries an index that duplicates the leading column of `unique(cart_id, variant_id)`. Harmless, but a future migration could drop it.
 - Multi-currency is unsupported by decision: the order snapshots the catalog currency, no conversion is performed, and checkout rejects a mixed cart. Deferred.
 - The cart has no whole-cart clear endpoint (`DELETE /api/v1/cart`); clients remove lines one at a time.
-- Migration for carts exists (`ebc621a337d9`); `alembic check` is clean because `migrations/env.py` imports the cart model.
+- Cart migrations are `ebc621a337d9` (tables) and `1eaef2e0039f` (catalog binding + backfill); `alembic check` is clean because `migrations/env.py` imports the cart model.
 
 ---
 
