@@ -4,7 +4,7 @@ Phase one is **in progress**. Inventory is the authority for sellable quantity: 
 
 This design uses **Option B**: one row per variant with `on_hand` and `reserved`. It covers both roadmap items, "Inventory stock levels" and "Inventory reservations", by using the existing order statuses as the reservation lifecycle. It does not add a per-order reservation ledger, background expiry, or multi-warehouse support.
 
-The model and schema are in place. The repository, service, routes, and cart/checkout/order integrations are still planned.
+The model, migration, schemas, repository, service, admin routes, and admin tests are in place. Cart availability, checkout reservation, and order cancel/fulfill integration are still planned.
 
 ## Status
 
@@ -12,14 +12,15 @@ The model and schema are in place. The repository, service, routes, and cart/che
 | --- | --- |
 | `Inventory` model | Done |
 | Alembic migration and backfill (`cd61064ba456`) | Done |
-| Request/response schemas | Planned |
-| `InventoryRepository` | Planned |
-| `InventoryService` | Planned |
-| Admin routes (`/api/v1/admin/inventory`) | Planned |
+| Request/response schemas | Done |
+| `InventoryRepository` | Done |
+| `InventoryService` | Done |
+| Admin routes (`/api/v1/admin/inventory`) | Done |
+| Admin route tests | Done |
 | Cart availability check | Planned |
 | Checkout reservation | Planned |
 | Order cancel/fulfill integration | Planned |
-| Integration tests | Planned |
+| Cart/checkout/order integration tests | Planned |
 | Docs | This file |
 
 See [`sessions-and-concurrency.md`](sessions-and-concurrency.md) for the session and locking rules this design builds on. See [`orders-todo.md`](orders-todo.md) and [`cart-todo.md`](cart-todo.md) for the adjacent domains.
@@ -324,7 +325,7 @@ All routes require an admin token and live under `/api/v1/admin/inventory`.
 | `GET` | `/api/v1/admin/inventory` | List tracked variants, `limit`/`offset` | `200` |
 | `GET` | `/api/v1/admin/inventory/{variant_id}` | One tracked variant | `200` |
 | `PATCH` | `/api/v1/admin/inventory/{variant_id}` | Set absolute `on_hand`, upserts | `200` |
-| `POST` | `/api/v1/admin/inventory/{variant_id}/adjust` | Apply a signed `delta` | `200` |
+| `POST` | `/api/v1/admin/inventory/{variant_id}` | Apply a signed `delta` | `200` |
 
 Request bodies:
 
@@ -371,7 +372,7 @@ Status codes:
 | `409` | `on_hand < reserved`, or an adjustment would go below zero or below `reserved` |
 | `422` | Invalid payload, for example a negative `on_hand` |
 
-`PATCH` is an absolute set and is idempotent. `POST /adjust` is a delta and is intentionally not idempotent.
+`PATCH` is an absolute set and is idempotent. `POST` applies a signed delta and is intentionally not idempotent.
 
 ## Public availability
 
@@ -432,7 +433,9 @@ Implemented in `cd61064ba456_create_inventory_table.py`, after `1eaef2e0039f`:
 
 The conservative `on_hand = reserved` means availability starts at zero for variants that had open orders at cutover; an admin restocks to the physical count. The dev database had three pending orders, which produced four reserved rows at `available = 0`. The test database round-trip (`upgrade`, `downgrade`, `upgrade`) and `alembic check` both pass.
 
-## Tests planned
+## Tests
+
+Admin route tests are implemented in `tests/test_inventory_admin.py`. The rest of this table is the planned integration coverage.
 
 | Area | Cases |
 | --- | --- |
@@ -452,14 +455,16 @@ The true two-session race (two connections, barrier between read and write) belo
 
 - [x] Add the `Inventory` model with the three check constraints and the variant relationship.
 - [x] Add the Alembic migration, the open-order backfill, and the `migrations/env.py` import.
-- [ ] Add `InventoryResponse`, `InventoryPageResponse`, `InventorySet`, and `InventoryAdjust` schemas.
-- [ ] Add `InventoryRepository` with `get`, `list`, `get_available`, `reserve`, `release`, `consume`, `set_on_hand`, and `adjust`.
-- [ ] Add `InventoryService` and mount the admin routes behind `require_admin`.
+- [x] Add `InventoryResponse`, `InventoryPageResponse`, `InventorySet`, and `InventoryAdjust` schemas.
+- [x] Add `InventoryRepository` list, detail, set, and adjust methods.
+- [ ] Add `get_available`, `reserve`, `release`, and `consume` to `InventoryRepository`.
+- [x] Add `InventoryService` and mount the admin routes behind `require_admin`.
 - [ ] Add the advisory availability check to `CartService.add_item` and `update_item`.
 - [ ] Add reservation to `OrderService.checkout` with sorted variant ids and rollback on failure.
 - [ ] Add release to `OrderService.cancel_order` and `OrderAdminService.transition_order`; add consume on fulfill.
-- [ ] Add `inventory` to the conftest truncate list, before `product_variants`.
-- [ ] Add `tests/test_inventory_admin.py` and the cart/checkout/lifecycle coverage.
+- [x] Add `inventory` to the conftest truncate list, before `product_variants`.
+- [x] Add `tests/test_inventory_admin.py`.
+- [ ] Add cart/checkout/lifecycle coverage.
 - [ ] Add the separate public availability read, if accepted.
 - [ ] Update `docs/testing.md`, `docs/orders-todo.md`, `docs/cart-todo.md`, `docs/sessions-and-concurrency.md`, `docs/manual-test-data.md`, and `README.md`.
 
@@ -471,7 +476,7 @@ The true two-session race (two connections, barrier between read and write) belo
 - The cart checks availability but never reserves.
 - A missing inventory row means untracked and unlimited in phase one.
 - Integer units only.
-- `PATCH` sets absolute `on_hand`; `POST /adjust` applies a signed delta.
+- `PATCH` sets absolute `on_hand`; `POST /{variant_id}` applies a signed delta.
 - No ledger, per-order reservation rows, expiry job, or multi-warehouse support in this slice.
 - The admin surface is behind `require_admin`.
 

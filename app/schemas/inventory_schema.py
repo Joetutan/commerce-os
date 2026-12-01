@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from pydantic import AliasPath, ConfigDict,BaseModel, Field, computed_field
+from pydantic import AliasPath, BaseModel, ConfigDict, Field, computed_field
 
 
 class InventoryResponse(BaseModel):
