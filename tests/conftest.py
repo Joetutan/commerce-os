@@ -95,13 +95,13 @@ def _migrate_test_database() -> None:
 
 @pytest.fixture(autouse=True)
 def _clean_database(_migrate_test_database: None) -> None:
-    """Truncate order, cart, catalog, and auth tables before each test."""
+    """Truncate inventory, order, cart, catalog, and auth tables before each test."""
     from app.configs.db_connection import get_engine
 
     with get_engine().begin() as connection:
         connection.execute(
             text(
-                "TRUNCATE TABLE order_items, orders, cart_items, carts, "
+                "TRUNCATE TABLE order_items, orders, cart_items, carts, inventory, "
                 "product_variants, products, catalogs, users RESTART IDENTITY CASCADE"
             )
         )

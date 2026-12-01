@@ -2,7 +2,7 @@
 
 ## Current suite
 
-Four suites run against a real Postgres database, from HTTP entry down to the schema.
+Seven suites run against a real Postgres database, from HTTP entry down to the schema.
 
 ### Auth (`tests/test_auth_mvp.py`, 10 tests)
 
@@ -121,6 +121,30 @@ Money assertions normalize with `Decimal(str(value))`, so they hold whether Fast
 | `test_transition_unknown_order_returns_404` | Transitioning an unknown id returns `404` |
 | `test_transition_rejects_unknown_status` | An unknown target status returns `422` |
 
+### Inventory admin (`tests/test_inventory_admin.py`, 19 tests)
+
+| Test | What it verifies |
+| --- | --- |
+| `test_inventory_routes_require_admin` | No token returns `401`; a customer returns `403` on all four routes |
+| `test_list_inventory_returns_an_empty_page` | An empty table returns the expected envelope |
+| `test_list_inventory_returns_tracked_rows_only` | Untracked variants are excluded; `available` is computed |
+| `test_list_inventory_orders_by_sku_and_paginates` | Rows are SKU-ordered; `limit`/`offset` slice and echo |
+| `test_get_inventory_returns_the_tracked_variant` | Detail returns SKU, product fields, counters, and `available` |
+| `test_get_inventory_unknown_variant_returns_404` | Unknown id returns `404 "Inventory not found"` |
+| `test_get_inventory_untracked_variant_returns_404` | Existing but untracked variants return `404` |
+| `test_set_inventory_creates_a_row_for_an_untracked_variant` | `PATCH` upserts with `reserved = 0` |
+| `test_set_inventory_updates_on_hand_and_leaves_reserved` | Absolute set changes only `on_hand` |
+| `test_set_inventory_rejects_on_hand_below_reserved` | `409` and the stored value is unchanged |
+| `test_set_inventory_unknown_variant_returns_404` | Unknown id returns `404 "Variant not found"` |
+| `test_set_inventory_rejects_negative_on_hand` | Negative `on_hand` returns `422` |
+| `test_set_inventory_is_idempotent` | Repeating the same `PATCH` leaves the same state |
+| `test_adjust_inventory_adds_and_subtracts` | Positive and negative deltas update `on_hand` only |
+| `test_adjust_inventory_rejects_a_negative_result` | A result below zero returns `409` |
+| `test_adjust_inventory_rejects_a_result_below_reserved` | A result below `reserved` returns `409` |
+| `test_adjust_inventory_unknown_variant_returns_404` | Unknown id returns `404 "Variant not found"` |
+| `test_adjust_inventory_untracked_variant_returns_404` | Existing but untracked variants return `404 "Inventory not found"` |
+| `test_inventory_routes_reject_a_malformed_variant_id` | A non-UUID path segment returns `422` |
+
 ## Running the suite
 
 Postgres must be running:
@@ -160,6 +184,12 @@ uv run pytest tests/test_order_mvp.py -q
 uv run pytest tests/test_order_admin_mvp.py -q
 ```
 
+Run the inventory admin suite:
+
+```bash
+uv run pytest tests/test_inventory_admin.py -q
+```
+
 Run everything:
 
 ```bash
@@ -171,7 +201,7 @@ Expected:
 ```
 ........................................................................ [ 80%]
 ..................                                                       [100%]
-90 passed
+109 passed
 ```
 
 ## How the test database works
