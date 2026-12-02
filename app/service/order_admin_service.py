@@ -2,7 +2,8 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 
-from app.models.order_model import OrderStatus
+from app.models.order_model import Order, OrderStatus
+from app.repository.inventory_repository import InventoryRepository
 from app.repository.order_admin_repository import OrderAdminRepository
 from app.schemas.order_schema import OrderPageResponse, OrderResponse
 
@@ -15,8 +16,13 @@ ALLOWED = {
 
 
 class OrderAdminService:
-    def __init__(self, repository: OrderAdminRepository) -> None:
+    def __init__(
+        self,
+        repository: OrderAdminRepository,
+        inventory_repository: InventoryRepository,
+    ) -> None:
         self.repository = repository
+        self.inventory_repository = inventory_repository
 
     def list_orders(
         self, status: OrderStatus | None, limit: int, offset: int
@@ -63,8 +69,37 @@ class OrderAdminService:
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Order changed; retry",
             )
+        self.apply_inventory_effect(order, target)
 
         self.repository.commit()
         return OrderResponse.model_validate(
             self.repository.get_order_by_id(order_id=order_id)
         )
+
+    def apply_inventory_effect(self, order: Order, target: OrderStatus) -> None:
+        if target == OrderStatus.CANCELLED:
+            self.release_stock(order)
+        elif target == OrderStatus.FULFILLED:
+            self.consume_stock(order)
+
+    def release_stock(self, order: Order) -> None:
+        for item in sorted(order.items, key=lambda x: x.variant_id):
+            if not self.inventory_repository.release(
+                variant_id=item.variant_id, quantity=item.quantity
+            ):
+                self.repository.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Could not release stock for {item.variant_sku}",
+                )
+
+    def consume_stock(self, order: Order) -> None:
+        for item in sorted(order.items, key=lambda x: x.variant_id):
+            if not self.inventory_repository.consume(
+                variant_id=item.variant_id, quantity=item.quantity
+            ):
+                self.repository.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Could not consume stock for {item.variant_sku}",
+                )

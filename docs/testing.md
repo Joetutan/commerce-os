@@ -2,7 +2,7 @@
 
 ## Current suite
 
-Seven suites run against a real Postgres database, from HTTP entry down to the schema.
+Eight suites run against a real Postgres database, from HTTP entry down to the schema.
 
 ### Auth (`tests/test_auth_mvp.py`, 10 tests)
 
@@ -145,6 +145,27 @@ Money assertions normalize with `Decimal(str(value))`, so they hold whether Fast
 | `test_adjust_inventory_untracked_variant_returns_404` | Existing but untracked variants return `404 "Inventory not found"` |
 | `test_inventory_routes_reject_a_malformed_variant_id` | A non-UUID path segment returns `422` |
 
+### Inventory integration (`tests/test_inventory_integration.py`, 16 tests)
+
+| Test | What it verifies |
+| --- | --- |
+| `test_cart_add_untracked_variant_is_allowed` | No inventory row means unlimited; no row is created |
+| `test_cart_add_over_stock_returns_409` | A tracked add above `available` returns `409` and leaves the cart empty |
+| `test_cart_add_counts_existing_line_quantity` | The check uses existing quantity plus the request |
+| `test_cart_update_over_stock_returns_409` | An absolute update above `available` returns `409` and keeps the old quantity |
+| `test_cart_update_untracked_variant_is_allowed` | Updating an untracked line is allowed |
+| `test_checkout_reserves_stock` | Checkout increments `reserved` and leaves `on_hand` unchanged |
+| `test_checkout_insufficient_stock_rolls_back_and_keeps_cart` | `409`, no order, cart intact, `reserved` unchanged |
+| `test_checkout_failure_rolls_back_earlier_reservations` | A failing line undoes reservations made by earlier lines |
+| `test_checkout_untracked_variant_does_not_create_inventory_row` | Untracked checkout succeeds without tracking the variant |
+| `test_customer_cancel_releases_reservation` | Cancel decrements `reserved` and keeps `on_hand` |
+| `test_customer_cancel_untracked_order_is_noop` | Cancelling an untracked line succeeds without an inventory row |
+| `test_admin_confirm_does_not_change_stock` | `pending -> confirmed` leaves both counters unchanged |
+| `test_admin_fulfill_consumes_stock` | `confirmed -> fulfilled` decrements both counters |
+| `test_admin_cancel_releases_stock` | Admin cancel decrements `reserved` |
+| `test_admin_double_fulfill_does_not_double_consume` | A repeated fulfill returns `409` and does not consume twice |
+| `test_second_checkout_for_last_unit_returns_409` | Stock `1`: the first checkout wins, the second gets `409` and keeps its cart |
+
 ## Running the suite
 
 Postgres must be running:
@@ -190,6 +211,12 @@ Run the inventory admin suite:
 uv run pytest tests/test_inventory_admin.py -q
 ```
 
+Run the inventory integration suite:
+
+```bash
+uv run pytest tests/test_inventory_integration.py -q
+```
+
 Run everything:
 
 ```bash
@@ -201,7 +228,7 @@ Expected:
 ```
 ........................................................................ [ 80%]
 ..................                                                       [100%]
-109 passed
+125 passed
 ```
 
 ## How the test database works

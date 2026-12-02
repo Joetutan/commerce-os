@@ -65,6 +65,12 @@ class CartRepository:
         )
         return self.db.scalar(statement)
 
+    def get_item_by_id(self, cart_id: UUID, item_id: UUID) -> CartItem | None:
+        statement = select(CartItem).where(
+            CartItem.cart_id == cart_id, CartItem.id == item_id
+        )
+        return self.db.scalar(statement)
+
     def increment_item(
         self, cart_id: UUID, variant_id: UUID, quantity: int, max_quantity: int
     ) -> bool:

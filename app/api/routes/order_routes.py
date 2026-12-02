@@ -8,6 +8,7 @@ from app.configs.db_connection import get_db
 from app.models.order_model import OrderStatus
 from app.models.user_model import User
 from app.repository.cart_repository import CartRepository
+from app.repository.inventory_repository import InventoryRepository
 from app.repository.order_repository import OrderRepository
 from app.schemas.order_schema import OrderPageResponse, OrderResponse
 from app.service.order_service import OrderService
@@ -15,7 +16,9 @@ from app.utils.auth_dependencies import get_current_user
 
 
 def get_order_service(db: Annotated[Session, Depends(get_db)]) -> OrderService:
-    return OrderService(OrderRepository(db), CartRepository(db))
+    return OrderService(
+        OrderRepository(db), CartRepository(db), InventoryRepository(db)
+    )
 
 
 router = APIRouter(prefix="/api/v1/orders", tags=["orders"])

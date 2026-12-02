@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.configs.db_connection import get_db
 from app.models.order_model import OrderStatus
+from app.repository.inventory_repository import InventoryRepository
 from app.repository.order_admin_repository import OrderAdminRepository
 from app.schemas.order_admin_schema import OrderTransition
 from app.schemas.order_schema import OrderPageResponse, OrderResponse
@@ -22,7 +23,7 @@ router = APIRouter(
 def get_order_admin_service(
     db: Annotated[Session, Depends(get_db)],
 ) -> OrderAdminService:
-    return OrderAdminService(OrderAdminRepository(db))
+    return OrderAdminService(OrderAdminRepository(db), InventoryRepository(db))
 
 
 # list all orders, optional status filter, limit/ offset pagination.

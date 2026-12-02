@@ -56,7 +56,7 @@ CI runs lint, format checks, and tests on Python 3.13 and 3.14.
 
 See [`docs/dev-cheatsheet.md`](docs/dev-cheatsheet.md) for the full daily toolbox: settings, Docker, SQLAlchemy, Alembic, testing, auth checks, and troubleshooting.
 
-Testing: [`docs/testing.md`](docs/testing.md) covers the auth, catalog, catalog admin, cart, order, and order admin suites; [`docs/testing-waitlist.md`](docs/testing-waitlist.md) tracks future coverage.
+Testing: [`docs/testing.md`](docs/testing.md) covers the auth, catalog, catalog admin, cart, order, order admin, inventory admin, and inventory integration suites; [`docs/testing-waitlist.md`](docs/testing-waitlist.md) tracks future coverage.
 
 Catalog: [`docs/catalog-todo.md`](docs/catalog-todo.md) tracks the remaining catalog follow-ups.
 
@@ -64,7 +64,11 @@ Cart: [`docs/cart-todo.md`](docs/cart-todo.md) documents phase one.
 
 Orders: [`docs/orders-todo.md`](docs/orders-todo.md) documents checkout, lifecycle, and the admin transitions.
 
-Sessions: [`docs/sessions-and-concurrency.md`](docs/sessions-and-concurrency.md) maps request-scoped sessions, transaction boundaries, and the concurrency trade-offs behind the cart.
+Inventory: [`docs/inventory-todo.md`](docs/inventory-todo.md) documents stock levels, reservations, and the admin inventory API.
+
+Sessions: [`docs/sessions-and-concurrency.md`](docs/sessions-and-concurrency.md) maps request-scoped sessions, transaction boundaries, and the concurrency trade-offs behind the cart and inventory.
+
+Database concepts: [`docs/database-concepts.md`](docs/database-concepts.md) summarizes the schema invariants, conditional updates, upserts, transactions, and locking used in this phase.
 
 ## Configuration
 
@@ -96,8 +100,14 @@ Set in `.env` (git-ignored):
 - [x] Orders and checkout (convert cart to order)
 - [x] Order state machine, ordering, and cancel
 - [x] Admin order list, detail, and transition
-- [ ] Inventory stock levels
-- [ ] Inventory reservations
+- [x] Inventory stock levels
+- [x] Inventory reservations
+  - [x] `inventory` model + migration with open-order backfill
+  - [x] Admin list, detail, set, and adjust routes
+  - [x] Advisory cart availability check
+  - [x] Checkout reservation; cancel release; fulfill consume
+  - [x] Admin inventory and integration tests
+  - [ ] Public availability read (phase 2)
 - [ ] Provider integration and webhooks
 - [ ] Multi-currency pricing and conversion
 
