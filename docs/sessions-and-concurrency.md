@@ -299,6 +299,32 @@ WHERE id = :cart_id
 
 `rowcount == 0` means the cart already belongs to another catalog; return `409`. The first add wins, and a repeat add from the same catalog still matches. The binding is compared by catalog id, not currency, and is reset when the cart empties (`no items <=> catalog_id IS NULL`).
 
+### 6.7 Inventory reserve, release, and consume
+
+Checkout and the order lifecycle apply the same conditional-update pattern outside the cart. Each stock write carries its guard in the `WHERE`, so two transactions cannot both pass a read-then-write check:
+
+```sql
+-- reserve: hold stock for a pending/confirmed order
+UPDATE inventory
+SET reserved = reserved + :qty
+WHERE variant_id = :variant_id AND on_hand - reserved >= :qty;
+
+-- release: cancel returns the hold
+UPDATE inventory
+SET reserved = reserved - :qty
+WHERE variant_id = :variant_id AND reserved >= :qty;
+
+-- consume: fulfillment removes physical stock and its hold
+UPDATE inventory
+SET on_hand = on_hand - :qty, reserved = reserved - :qty
+WHERE variant_id = :variant_id AND reserved >= :qty;
+```
+
+- A returned row means the guard held; no row means insufficient stock or an untracked variant, which callers translate to `409` or a no-op.
+- Multi-line checkout, cancel, and fulfill sort by `variant_id` before updating, so overlapping orders acquire row locks in the same order and cannot deadlock.
+- The status change and the stock change share one transaction and one commit. A failed release or consume rolls back the status change too.
+- The conditional status update is the single-winner guard, so a double cancel or double fulfill cannot apply stock twice.
+
 ---
 
 ## 7. Decisions and why
@@ -320,6 +346,9 @@ WHERE id = :cart_id
 | `POST` is a delta, `PATCH` is absolute | Matches user intent: "add two more" versus "make it two". `PATCH` is replay-safe; `POST` is not. |
 | Bulk `DELETE` + `rowcount` | One statement, no fetch, and `rowcount == 0` maps cleanly to `404`. |
 | Mutations return the full cart | The client never needs a follow-up `GET`, and the response is computed from committed state. |
+| Conditional `UPDATE ... WHERE` for stock | The guard and the write are one statement, so there is no read-modify-write lost update. |
+| Sort `variant_id` before stock writes | Deterministic lock order avoids deadlocks across overlapping orders. |
+| One transaction for status + stock | A failed release or consume rolls back the transition; status and stock cannot diverge. |
 
 ---
 
@@ -328,11 +357,12 @@ WHERE id = :cart_id
 | Not doing yet | When it matters |
 | --- | --- |
 | Cart-row lock for increments | Checkout already locks the cart row; per-line increments stay atomic instead. |
-| `ON CONFLICT DO UPDATE` upsert | If the insert/retry branch becomes noisy, or for reservations. |
+| Cart-line upsert | Cart still uses insert/retry; admin inventory `PATCH` already uses `ON CONFLICT DO UPDATE`. |
 | `Idempotency-Key` storage | Orders/checkout, where retries must not duplicate side effects. |
 | `SERIALIZABLE` isolation | Only for multi-row invariants that constraints cannot express. |
 | Multi-currency carts | When catalog and checkout support more than one currency. |
-| Inventory reservations | Checkout, not cart. |
+| Per-order reservation ledger | Phase 2; phase one keeps one `reserved` counter per variant. |
+| Reservation expiry job | Phase 2; abandoned `pending` orders hold stock until cancelled. |
 
 ---
 
@@ -349,6 +379,9 @@ When adding a route or a repository method:
 7. Put limit and status conditions in the same `WHERE` as the write.
 8. Return the full cart from mutations so the client never needs a follow-up read.
 9. For every mutation, ask: if the client retries this, is the outcome still correct?
+10. For stock counters, put the availability guard in the `WHERE` and treat `rowcount`/`RETURNING` as the result.
+11. Sort ids before a multi-row stock update so concurrent orders take locks in the same order.
+12. Never commit between a status change and its stock effect; one transaction, one commit.
 
 ---
 
@@ -356,8 +389,8 @@ When adding a route or a repository method:
 
 - API tests use `TestClient`, which runs the real `get_db`; `tests/conftest.py` truncates tables before each test.
 - `db_session` creates a separate `Session` for direct assertions. It uses its own connection, so it only sees committed state.
-- The truncate list is explicit: `order_items, orders, cart_items, carts, product_variants, products, catalogs, users`, with `RESTART IDENTITY CASCADE`.
-- Cart coverage lives in `tests/test_cart_mvp.py` (22 tests); order coverage is in `tests/test_order_mvp.py` (16) and `tests/test_order_admin_mvp.py` (16). The cart suite exercises the delta/absolute split at the API level:
+- The truncate list is explicit: `order_items, orders, cart_items, carts, inventory, product_variants, products, catalogs, users`, with `RESTART IDENTITY CASCADE`.
+- Cart coverage lives in `tests/test_cart_mvp.py` (22 tests); order coverage is in `tests/test_order_mvp.py` (16) and `tests/test_order_admin_mvp.py` (16). Inventory coverage is in `tests/test_inventory_admin.py` (19) and `tests/test_inventory_integration.py` (16). The cart suite exercises the delta/absolute split at the API level:
 
 ```python
 # delta: two calls add twice
@@ -382,6 +415,8 @@ Reproducing the true interleaved race needs two sessions/threads and a barrier b
 - `Cart.updated_at` does not move when only `cart_items` change; item mutations do not touch the parent row.
 - `cart_id` carries an index that duplicates the leading column of `unique(cart_id, variant_id)`. Harmless, but a future migration could drop it.
 - Multi-currency is unsupported by decision: the order snapshots the catalog currency, no conversion is performed, and checkout rejects a mixed cart. Deferred.
+- Inventory keeps one `reserved` counter per variant, not a per-order ledger, and has no expiry job. Abandoned `pending` orders hold stock until cancelled. Deferred.
+- The inventory race is covered sequentially (first checkout wins, second gets `409`); a true two-session interleaved race remains on the waitlist.
 - The cart has no whole-cart clear endpoint (`DELETE /api/v1/cart`); clients remove lines one at a time.
 - Cart migrations are `ebc621a337d9` (tables) and `1eaef2e0039f` (catalog binding + backfill); `alembic check` is clean because `migrations/env.py` imports the cart model.
 
@@ -389,4 +424,4 @@ Reproducing the true interleaved race needs two sessions/threads and a barrier b
 
 ## 12. One-paragraph summary
 
-Each request gets its own session and transaction; services commit, repositories flush. `expire_on_commit=False` keeps objects readable after commit but means loaded collections can go stale, so either mutate through relationships or re-query with `populate_existing`. Concurrent requests are independent transactions, so the database constraints (`unique(user_id)`, `unique(cart_id, variant_id)`, `quantity > 0`) are the only real guarantees; application-level `if` checks can race. Use retries for insert races, SQL expressions for counter updates, conditions in the same `WHERE` for caps, and keep delta semantics (non-idempotent) separate from absolute set semantics (idempotent).
+Each request gets its own session and transaction; services commit, repositories flush. `expire_on_commit=False` keeps objects readable after commit but means loaded collections can go stale, so either mutate through relationships or re-query with `populate_existing`. Concurrent requests are independent transactions, so the database constraints (`unique(user_id)`, `unique(cart_id, variant_id)`, `quantity > 0`, `reserved <= on_hand`) are the only real guarantees; application-level `if` checks can race. Use retries for insert races, SQL expressions for counter updates, conditions in the same `WHERE` for caps, and keep delta semantics (non-idempotent) separate from absolute set semantics (idempotent). Inventory follows the same rules: conditional `UPDATE ... WHERE` for reserve/release/consume, sorted ids for multi-line writes, and one transaction covering both the status change and its stock effect.

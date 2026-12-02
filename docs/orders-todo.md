@@ -2,7 +2,7 @@
 
 Phase one is **implemented** (pending merge). Orders are the financial record of a purchase; the cart is only intent. Unlike the cart, an order snapshots product and pricing data at checkout time and keeps it immutable.
 
-Phase one is synchronous and database-only: no payment provider calls, no inventory reservation, no background jobs.
+Phase one is synchronous and database-only: no payment provider calls and no background jobs. Inventory reservation is part of checkout.
 
 ## Status
 
@@ -16,6 +16,7 @@ Phase one is synchronous and database-only: no payment provider calls, no invent
 | Customer routes (`/api/v1/orders`) | Done |
 | Admin routes (`/api/v1/admin/orders`) | Done |
 | Integration tests `tests/test_order_mvp.py` (16) and `tests/test_order_admin_mvp.py` (16) | Done |
+| Inventory integration (reserve, release, consume) | Done |
 | Docs | This file and [`testing.md`](testing.md) |
 
 See [`sessions-and-concurrency.md`](sessions-and-concurrency.md) for the session, transaction, and locking reasoning that the checkout step builds on.
@@ -43,16 +44,17 @@ The order slice is wired end to end. `*` marks the order-specific pieces.
 │                                   Services                                   │
 │                                                                              │
 │  AuthService      CatalogService     CartService      OrderService *         │
-│                   CatalogAdminService                  ├─ checkout           │
-│                   OrderAdminService *                  └─ cancel             │
+│                   CatalogAdminService                  ├─ checkout + reserve │
+│                   OrderAdminService *                  └─ cancel + release   │
 └───────────────────────────────────┬──────────────────────────────────────────┘
                                     │
 ┌───────────────────────────────────▼──────────────────────────────────────────┐
 │                                 Repositories                                 │
 │                                                                              │
 │  UserRepository   CatalogRepository  CartRepository   OrderRepository *      │
-│                   CatalogAdminRepo    ├─ get_cart_for_update *               │
-│                   OrderAdminRepo *    └─ clear_items *                       │
+│  InventoryRepository *                ├─ get_cart_for_update *               │
+│                   CatalogAdminRepo    └─ clear_items *                       │
+│                   OrderAdminRepo *                                           │
 └───────────────────────────────────┬──────────────────────────────────────────┘
                                     │
 ┌───────────────────────────────────▼──────────────────────────────────────────┐
@@ -64,11 +66,14 @@ The order slice is wired end to end. `*` marks the order-specific pieces.
 │                                  PostgreSQL                                  │
 │                                                                              │
 │  users          catalogs / products / product_variants                      │
-│  carts / cart_items                    orders / order_items *                │
+│  carts / cart_items   orders / order_items *   inventory *                   │
 └──────────────────────────────────────────────────────────────────────────────┘
 
+Wired:
+  Inventory     ──►  advisory cart check, reserve at checkout,
+                     release on cancel, consume on fulfill
+
 Future, not wired yet:
-  Inventory     ──►  availability check + reservation inside checkout
   Transactions  ──►  payment_status, kept separate from OrderStatus
 ```
 
@@ -112,6 +117,7 @@ In scope (phase one, happy path):
 - Checkout: convert the authenticated user's current cart into an order.
 - Snapshot product slug/name, variant SKU/name/attributes, unit price, currency, and quantity.
 - Clear the cart in the same transaction as order creation.
+- Reserve stock at checkout; release on cancel; consume on fulfill.
 - List and read the caller's orders.
 - Cancel a pending order.
 - Admin list/read and a guarded status transition endpoint.
@@ -120,7 +126,6 @@ In scope (phase one, happy path):
 Out of scope (phase two and later):
 
 - Payment capture, refunds, and provider webhooks.
-- Inventory checks and reservations; oversell prevention.
 - Tax, shipping, discounts, and multi-currency.
 - Emails, notifications, and background jobs.
 - Idempotency keys for checkout.
@@ -218,6 +223,7 @@ BEGIN
   4. INSERT orders    (status=pending, snapshots, totals)
   5. INSERT order_items (product/variant/price snapshots)
   6. DELETE cart_items WHERE cart_id = ...
+  7. reserve each line (sorted by variant_id)
 COMMIT
 ```
 
@@ -229,8 +235,9 @@ Rules:
 - **Empty or missing cart -> `409`**, not `404`; there is nothing to check out.
 - **Revalidate at checkout.** A line added earlier may now point at an archived product or a changed price. Any inactive product -> `409`. A cart whose lines do not share one catalog or one currency -> `409`. The order snapshots the current price and the catalog currency.
 - **The cart row stays.** Only `cart_items` are deleted, so the next `GET /cart` returns the same empty cart.
+- **Reserve stock in the same transaction.** Lines are reserved in `variant_id` order; any insufficient line rolls back the order and the cart clear. A missing inventory row means untracked and unlimited.
 
-Future seam: inventory reservation slots in between step 3 and step 4; payment session creation happens after commit. Neither should require changing the route.
+Payment session creation happens after commit and remains deferred. Inventory reservation is wired into checkout and does not change the route.
 
 ## API surface
 
@@ -338,6 +345,8 @@ Notes:
 
 `tests/test_order_admin_mvp.py` (16) covers admin list/detail/transition: `401`/`403`, all-user listing, filters, pagination, valid transitions, `cancelled_at`, invalid moves, and unknown orders/statuses.
 
+`tests/test_inventory_integration.py` (16) covers the stock side of checkout and the lifecycle: cart availability, reservation and rollback, customer cancel release, admin confirm/fulfill/cancel effects, and the sequential last-unit race.
+
 Race coverage (two sessions plus a barrier) is tracked in [`testing-waitlist.md`](testing-waitlist.md).
 
 ## Tasks
@@ -351,6 +360,7 @@ Race coverage (two sessions plus a barrier) is tracked in [`testing-waitlist.md`
 - [x] Add customer routes and mount them in `app/main.py`.
 - [x] Add admin routes behind `require_admin`.
 - [x] Add `tests/test_order_mvp.py`, `tests/test_order_admin_mvp.py`, and update the conftest truncate list.
+- [x] Integrate inventory reservation, release, and consume into checkout, cancel, and admin transitions.
 - [x] Update `docs/testing.md`, `docs/sessions-and-concurrency.md`, `README.md`, and `docs/manual-test-data.md`.
 
 ## Decisions settled
@@ -364,13 +374,14 @@ Race coverage (two sessions plus a barrier) is tracked in [`testing-waitlist.md`
 - Checkout takes no body and always starts from the current cart.
 - Customer cancel is limited to `pending`.
 - `SELECT ... FOR UPDATE` on the cart row is part of phase one.
+- Checkout reserves stock; cancel releases; fulfill consumes; confirm is a no-op.
+- A missing inventory row means untracked and unlimited.
 - Order addressed by UUID; a human-readable order number is deferred.
 - Admin lifecycle endpoints are part of phase one so the state machine has a driver.
 
 ## Deferred
 
 - Payment capture, refunds, webhooks, and `payment_status`.
-- Inventory reservation and availability checks.
 - Tax, shipping, discounts, and multi-currency.
 - `Idempotency-Key` support for checkout.
 - Status history / audit trail and an outbox for order events.
@@ -385,5 +396,5 @@ Race coverage (two sessions plus a barrier) is tracked in [`testing-waitlist.md`
 - Auth: `get_current_user` for ownership and `require_admin` for admin routes.
 - Cart: `Cart`, `CartItem`, and `CartRepository` for reading and clearing at checkout.
 - Catalog: `Product`/`ProductVariant` for snapshots and active-status validation.
-- Inventory: not required in phase one; reservation is inserted at checkout later.
+- Inventory: `InventoryRepository` for `reserve`, `release`, and `consume`; `Order.items` supplies line quantities.
 - Transactions: not required in phase one; payment moves `payment_status`, not `OrderStatus`.

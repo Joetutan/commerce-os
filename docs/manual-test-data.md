@@ -1,6 +1,6 @@
 # Manual Test Data
 
-Sample users, products, variants, and carts for exercising the auth, catalog, and cart routes by hand.
+Sample users, products, variants, carts, and inventory for exercising the auth, catalog, cart, inventory, and order routes by hand.
 
 Assumes the API is running at `http://127.0.0.1:8000` and the database is migrated:
 
@@ -364,6 +364,109 @@ Expected checks:
 | `GET /api/v1/catalog/variant/HOODIE-GRY-M` | `404` (draft product, so not addable to a cart) |
 | `GET /cart` with Bob's token | separate, empty cart |
 
+### Inventory
+
+Inventory is opt-in: a variant with no `inventory` row is untracked and unlimited. `PATCH` sets an absolute `on_hand` and upserts; `POST` applies a signed delta. The cart check is advisory; checkout reserves.
+
+Start from an empty cart so catalog binding and stock numbers are deterministic:
+
+```bash
+for ITEM in $(curl -sS "$BASE/api/v1/cart" -H "Authorization: Bearer $ALICE_TOKEN" | jq -r '.items[].id'); do
+  curl -sS -o /dev/null -X DELETE "$BASE/api/v1/cart/items/$ITEM" \
+    -H "Authorization: Bearer $ALICE_TOKEN"
+done
+```
+
+```bash
+# Track the tee at 5 units. PATCH is an absolute set and creates the row.
+curl -sS -X PATCH "$BASE/api/v1/admin/inventory/$TEE_VARIANT" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"on_hand":5}' \
+  | jq '{sku, on_hand, reserved, available}'
+
+# POST is a signed delta and is intentionally not idempotent.
+curl -sS -X POST "$BASE/api/v1/admin/inventory/$TEE_VARIANT" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"delta":2}' \
+  | jq '{on_hand, reserved, available}'
+
+# The cap has no inventory row, so it is untracked.
+curl -sS -o /dev/null -w '%{http_code}\n' \
+  "$BASE/api/v1/admin/inventory/$CAP_VARIANT" \
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+# 404
+
+# A tracked cart line cannot exceed available.
+curl -sS -o /dev/null -w '%{http_code}\n' \
+  -X POST "$BASE/api/v1/cart/items" \
+  -H "Authorization: Bearer $ALICE_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"variant_id\":\"$TEE_VARIANT\",\"quantity\":8}"
+# 409
+
+# Checkout reserves: available drops, reserved rises.
+curl -sS -o /dev/null -X POST "$BASE/api/v1/cart/items" \
+  -H "Authorization: Bearer $ALICE_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"variant_id\":\"$TEE_VARIANT\",\"quantity\":2}"
+
+ORDER=$(curl -sS -X POST "$BASE/api/v1/orders/checkout" \
+  -H "Authorization: Bearer $ALICE_TOKEN")
+echo "$ORDER" | jq '{id, status, total_quantity}'
+ORDER_ID=$(echo "$ORDER" | jq -r .id)
+
+curl -sS "$BASE/api/v1/admin/inventory/$TEE_VARIANT" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" | jq '{on_hand, reserved, available}'
+# on_hand 7, reserved 2, available 5
+
+# Customer cancel releases the reservation.
+curl -sS -X POST "$BASE/api/v1/orders/$ORDER_ID/cancel" \
+  -H "Authorization: Bearer $ALICE_TOKEN" | jq '{status}'
+
+curl -sS "$BASE/api/v1/admin/inventory/$TEE_VARIANT" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" | jq '{on_hand, reserved, available}'
+# on_hand 7, reserved 0, available 7
+
+# Confirm then fulfill consumes physical stock and its reservation.
+curl -sS -o /dev/null -X POST "$BASE/api/v1/cart/items" \
+  -H "Authorization: Bearer $ALICE_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"variant_id\":\"$TEE_VARIANT\",\"quantity\":1}"
+
+ORDER2=$(curl -sS -X POST "$BASE/api/v1/orders/checkout" \
+  -H "Authorization: Bearer $ALICE_TOKEN")
+ORDER2_ID=$(echo "$ORDER2" | jq -r .id)
+
+curl -sS -X POST "$BASE/api/v1/admin/orders/$ORDER2_ID/transition" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"status":"confirmed"}' | jq '{status}'
+
+curl -sS -X POST "$BASE/api/v1/admin/orders/$ORDER2_ID/transition" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"status":"fulfilled"}' | jq '{status}'
+
+curl -sS "$BASE/api/v1/admin/inventory/$TEE_VARIANT" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" | jq '{on_hand, reserved, available}'
+# on_hand 6, reserved 0, available 6
+```
+
+Expected checks:
+
+| Request | Expected |
+| --- | --- |
+| `PATCH` tee `on_hand: 5` | `200`; `reserved: 0`, `available: 5` |
+| `POST` tee `delta: 2` | `on_hand: 7`, `available: 7` |
+| `GET` inventory for the cap | `404` (untracked) |
+| Add `8` tracked tees (available `7`) | `409 "Insufficient stock for TEE-BLK-S"` |
+| Checkout `2` tees | `201`; `reserved: 2`, `available: 5` |
+| Cancel the order | `200`; `reserved: 0`, `available: 7` |
+| Confirm, then fulfill `1` tee | `on_hand: 6`, `reserved: 0` |
+| Repeat the fulfill transition | `409`; counters unchanged |
+
 ---
 
 ## 5. Handy mutations
@@ -416,6 +519,11 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
 | Invalid slug | create with `"My Product"` | `422` |
 | Unknown catalog | create a product with a random `catalog_id` | `404` |
 | Variant currency field | variant with `"currency":"USD"` | `422` (currency comes from the catalog) |
+| Cart add above available | tracked tee, `quantity` above `available` | `409` |
+| Cart update above available | `PATCH` to a quantity above `available` | `409` |
+| Untracked variant | variant with no inventory row | unlimited; add succeeds |
+| Set below reserved | `PATCH` `on_hand` below `reserved` | `409` |
+| Delta below zero or reserved | `POST` a delta that would violate a stock invariant | `409` |
 
 ```bash
 curl -sS -X POST "$BASE/api/v1/admin/catalog/products" \
@@ -454,11 +562,11 @@ where email in ('admin@example.com','alice@example.com','bob@example.com');
 "
 ```
 
-Product variants are removed by the `ondelete="CASCADE"` foreign key.
+Product variants and their inventory rows are removed by the `ondelete="CASCADE"` foreign key.
 
 Full dev reset (destroys every row in these tables):
 
 ```bash
 docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c \
-  "truncate table cart_items, carts, product_variants, products, catalogs, users restart identity cascade;"
+  "truncate table order_items, orders, inventory, cart_items, carts, product_variants, products, catalogs, users restart identity cascade;"
 ```

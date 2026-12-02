@@ -15,6 +15,7 @@ Cart is pre-checkout intent. It does not reserve stock; checkout lives in [`orde
 | Single-catalog binding | Done |
 | Routes mounted in `app/main.py` | Done |
 | Happy-path tests (`tests/test_cart_mvp.py`, 22) | Done |
+| Advisory inventory availability check | Done |
 | Docs | Done |
 
 See [`sessions-and-concurrency.md`](sessions-and-concurrency.md) for the session, transaction, and race reasoning behind the implementation.
@@ -27,6 +28,7 @@ In scope:
 - One active cart per user.
 - Read cart, add item, change quantity, remove item.
 - Live pricing and totals from `product_variants`.
+- An advisory inventory availability check on add and update.
 - Authenticated routes using `get_current_user`.
 - Happy-path and access tests.
 
@@ -35,7 +37,7 @@ Out of scope:
 - Guest carts and merge-on-login.
 - Multiple carts, saved carts, and wishlists.
 - Price snapshots and price-change notices.
-- Inventory availability checks and reservations.
+- Cart-side reservations; checkout reserves instead.
 - Multiple carts per user or per catalog.
 - Redis or client-side cart storage.
 - Idempotency keys for retried `POST` requests.
@@ -163,6 +165,9 @@ Notes:
 - Binding compares catalog ids, not currencies: two catalogs that share a currency still conflict.
 - Removing the last line or checking out resets `catalog_id` to `NULL`, so an empty cart can start in another catalog.
 - Phase one is single-currency. The cart reports the catalog's currency and performs no conversion; checkout rejects a cart that mixes catalogs or currencies. Multi-currency is deferred.
+- Availability is advisory. A tracked line cannot exceed `available = on_hand - reserved`; a variant with no inventory row is untracked and unlimited. Checkout revalidates and is authoritative.
+- `add_item` checks the resulting line quantity (`existing + request`); `update_item` checks the absolute target quantity.
+- The cart never reserves stock.
 - Totals are calculated in `CartService`/the response schema, not on the ORM models.
 
 ## Implementation notes
@@ -174,6 +179,7 @@ Notes:
 - `CartRepository.bind_catalog` is a compare-and-set: `UPDATE carts SET catalog_id = :cid WHERE id = :id AND (catalog_id IS NULL OR catalog_id = :cid)`. `rowcount == 0` means the cart belongs to another catalog.
 - `CartRepository.reset_catalog_if_empty` clears the binding when the last line is deleted; `clear_items` does the same during checkout.
 - `CartService.add_item` binds first, then inserts; on the unique-pair race it rolls back, re-binds, and retries as an atomic increment.
+- `CartService.add_item` and `update_item` call `InventoryRepository.get_available`; `None` means untracked and is allowed, while a tracked `available` below the target returns `409`.
 - `CartService.create_cart` handles the `unique(user_id)` race by re-reading the winning cart.
 
 ## Tests
@@ -189,6 +195,8 @@ Notes:
 - Cross-user isolation for update and delete.
 - Catalog binding: first-add bind, cross-catalog `409`, same-currency/different-catalog `409`, reset on last delete, keep on partial delete, and re-bind after the cart empties.
 
+`tests/test_inventory_integration.py` (16) covers the advisory stock checks: untracked add, over-stock add and update, and existing-line-plus-delta, alongside checkout and lifecycle coverage.
+
 See [`testing.md`](testing.md) for the suite details.
 
 ## Tasks
@@ -203,6 +211,8 @@ See [`testing.md`](testing.md) for the suite details.
 - [x] Bind the cart on first add, reject cross-catalog adds, and reset when the cart empties.
 - [x] Add happy-path tests: read empty cart, add item, increment, set quantity, delete, `401` without a token.
 - [x] Add catalog-binding tests: bind, conflict, same-currency conflict, and reset.
+- [x] Add the advisory inventory availability check to add and update.
+- [x] Add inventory availability integration tests.
 - [x] Document the routes in `docs/testing.md` and this file.
 
 ## Decisions settled
@@ -246,7 +256,7 @@ Implementation sketch:
 - Guest carts and merge-on-login.
 - Multiple or saved carts.
 - Price snapshots and price-change notices.
-- Inventory checks and reservations.
+- Cart-side reservations and reservation expiry; checkout reserves instead.
 - Cart-to-order conversion.
 - `Idempotency-Key` support for retried `POST` requests.
 - Multi-currency and conversion.
@@ -256,5 +266,5 @@ Implementation sketch:
 
 - Catalog: `ProductVariant` for price and attributes; `Product` for status and name/slug; `Catalog` for the single pricing currency.
 - Auth: `get_current_user` for ownership.
-- Inventory: not required for phase one; availability checks are added at checkout later.
+- Inventory: `InventoryRepository.get_available` for the advisory availability check; checkout reserves.
 - Orders: checkout consumes the cart; see [`orders-todo.md`](orders-todo.md).

@@ -4,7 +4,7 @@ Phase one is **in progress**. Inventory is the authority for sellable quantity: 
 
 This design uses **Option B**: one row per variant with `on_hand` and `reserved`. It covers both roadmap items, "Inventory stock levels" and "Inventory reservations", by using the existing order statuses as the reservation lifecycle. It does not add a per-order reservation ledger, background expiry, or multi-warehouse support.
 
-The model, migration, schemas, repository, service, admin routes, and admin tests are in place. Cart availability, checkout reservation, and order cancel/fulfill integration are still planned.
+The model, migration, schemas, repository, service, admin routes, admin tests, cart availability check, checkout reservation, and order cancel/fulfill integration are in place. The public availability read is deferred to phase 2.
 
 ## Status
 
@@ -17,11 +17,12 @@ The model, migration, schemas, repository, service, admin routes, and admin test
 | `InventoryService` | Done |
 | Admin routes (`/api/v1/admin/inventory`) | Done |
 | Admin route tests | Done |
-| Cart availability check | Planned |
-| Checkout reservation | Planned |
-| Order cancel/fulfill integration | Planned |
-| Cart/checkout/order integration tests | Planned |
-| Docs | This file |
+| Cart availability check | Done |
+| Checkout reservation | Done |
+| Order cancel/fulfill integration | Done |
+| Cart/checkout/order integration tests | Done |
+| Public availability read | Phase 2 |
+| Docs | This file, [`testing.md`](testing.md), [`database-concepts.md`](database-concepts.md) |
 
 See [`sessions-and-concurrency.md`](sessions-and-concurrency.md) for the session and locking rules this design builds on. See [`orders-todo.md`](orders-todo.md) and [`cart-todo.md`](cart-todo.md) for the adjacent domains.
 
@@ -376,13 +377,13 @@ Status codes:
 
 ## Public availability
 
-Shoppers need a truth signal before they add to the cart. The design leaves this as an open question:
+Deferred to phase 2. Phase one relies on the cart `409` as the availability signal. The options considered for phase 2:
 
 - **Separate read:** `GET /api/v1/catalog/variants/{sku}/availability` or `GET /api/v1/inventory/{sku}` returning `{"sku": "...", "available": 8, "in_stock": true}`. Untracked variants return `available: null`.
 - **Field on the existing variant response:** convenient, but changes every catalog response and its tests.
 - **Defer:** rely on the cart `409` for phase one.
 
-Recommendation: a separate read, unauthenticated, active products only. It keeps the catalog schemas unchanged and gives the storefront a single cheap call.
+Recommendation for phase 2: a separate read, unauthenticated, active products only. It keeps the catalog schemas unchanged and gives the storefront a single cheap call.
 
 ## Business rules
 
@@ -435,7 +436,7 @@ The conservative `on_hand = reserved` means availability starts at zero for vari
 
 ## Tests
 
-Admin route tests are implemented in `tests/test_inventory_admin.py`. The rest of this table is the planned integration coverage.
+Admin route tests are implemented in `tests/test_inventory_admin.py`. Cart, checkout, lifecycle, and the sequential race case are implemented in `tests/test_inventory_integration.py`. The backfill is verified by the migration round-trip rather than an automated test.
 
 | Area | Cases |
 | --- | --- |
@@ -457,16 +458,17 @@ The true two-session race (two connections, barrier between read and write) belo
 - [x] Add the Alembic migration, the open-order backfill, and the `migrations/env.py` import.
 - [x] Add `InventoryResponse`, `InventoryPageResponse`, `InventorySet`, and `InventoryAdjust` schemas.
 - [x] Add `InventoryRepository` list, detail, set, and adjust methods.
-- [ ] Add `get_available`, `reserve`, `release`, and `consume` to `InventoryRepository`.
+- [x] Add `get_available`, `reserve`, `release`, and `consume` to `InventoryRepository`.
 - [x] Add `InventoryService` and mount the admin routes behind `require_admin`.
-- [ ] Add the advisory availability check to `CartService.add_item` and `update_item`.
-- [ ] Add reservation to `OrderService.checkout` with sorted variant ids and rollback on failure.
-- [ ] Add release to `OrderService.cancel_order` and `OrderAdminService.transition_order`; add consume on fulfill.
+- [x] Add the advisory availability check to `CartService.add_item` and `update_item`.
+- [x] Add reservation to `OrderService.checkout` with sorted variant ids and rollback on failure.
+- [x] Add release to `OrderService.cancel_order` and `OrderAdminService.transition_order`; add consume on fulfill.
 - [x] Add `inventory` to the conftest truncate list, before `product_variants`.
 - [x] Add `tests/test_inventory_admin.py`.
-- [ ] Add cart/checkout/lifecycle coverage.
-- [ ] Add the separate public availability read, if accepted.
-- [ ] Update `docs/testing.md`, `docs/orders-todo.md`, `docs/cart-todo.md`, `docs/sessions-and-concurrency.md`, `docs/manual-test-data.md`, and `README.md`.
+- [x] Add cart/checkout/lifecycle coverage.
+- [ ] **Phase 2:** Add the separate public availability read.
+- [x] Update `docs/testing.md`, `docs/orders-todo.md`, `docs/cart-todo.md`, `docs/sessions-and-concurrency.md`, `docs/manual-test-data.md`, and `README.md`.
+- [x] Add `docs/database-concepts.md` summarizing the database patterns used in this phase.
 
 ## Decisions settled
 
@@ -479,10 +481,10 @@ The true two-session race (two connections, barrier between read and write) belo
 - `PATCH` sets absolute `on_hand`; `POST /{variant_id}` applies a signed delta.
 - No ledger, per-order reservation rows, expiry job, or multi-warehouse support in this slice.
 - The admin surface is behind `require_admin`.
+- The public availability read is deferred to phase 2.
 
 ## Open questions
 
-- Public availability: separate read, field on the variant response, or defer.
 - Cart check on both add and update, or checkout only. Recommendation: both.
 - Negative adjustment: `422` from the schema or `409` from the conditional update. Recommendation: `422` for a non-integer payload, `409` when the result would violate a stock invariant.
 - Backfill `on_hand = reserved` at cutover, or require an explicit physical count before enabling tracking.
@@ -490,6 +492,7 @@ The true two-session race (two connections, barrier between read and write) belo
 
 ## Deferred
 
+- Public availability read (phase 2).
 - Per-order reservation rows and an append-only inventory movement ledger.
 - Background jobs that expire abandoned `pending` reservations.
 - Multi-warehouse stock, transfers, and allocations.

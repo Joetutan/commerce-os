@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.configs.db_connection import get_db
 from app.models.user_model import User
 from app.repository.cart_repository import CartRepository
+from app.repository.inventory_repository import InventoryRepository
 from app.schemas.cart_schema import (
     CartItemCreate,
     CartItemUpdate,
@@ -19,7 +20,7 @@ router = APIRouter(prefix="/api/v1/cart", tags=["cart"])
 
 
 def get_cart_service(db: Annotated[Session, Depends(get_db)]) -> CartService:
-    return CartService(CartRepository(db))
+    return CartService(CartRepository(db), InventoryRepository(db))
 
 
 @router.get(

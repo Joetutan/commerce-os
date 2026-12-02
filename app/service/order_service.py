@@ -7,16 +7,21 @@ from app.models.catalog_model import ProductStatus
 from app.models.order_model import Order, OrderItem, OrderStatus
 from app.models.user_model import User
 from app.repository.cart_repository import CartRepository
+from app.repository.inventory_repository import InventoryRepository, StockOutcome
 from app.repository.order_repository import OrderRepository
 from app.schemas.order_schema import OrderPageResponse, OrderResponse
 
 
 class OrderService:
     def __init__(
-        self, order_repository: OrderRepository, cart_repository: CartRepository
+        self,
+        order_repository: OrderRepository,
+        cart_repository: CartRepository,
+        inventory_repository: InventoryRepository,
     ) -> None:
         self.order_repository = order_repository
         self.cart_repository = cart_repository
+        self.inventory_repository = inventory_repository
 
     def list_orders(
         self, user: User, status: OrderStatus | None, limit: int, offset: int
@@ -66,7 +71,16 @@ class OrderService:
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Order is no longer pending",
             )
-
+        # release back into inventory
+        for item in sorted(order.items, key=lambda x: x.variant_id):
+            if not self.inventory_repository.release(
+                variant_id=item.variant_id, quantity=item.quantity
+            ):
+                self.order_repository.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Could not release stock for {item.variant_sku}",
+                )
         self.order_repository.commit()
 
         return OrderResponse.model_validate(
@@ -135,5 +149,16 @@ class OrderService:
 
         self.order_repository.create_order(new_order)
         self.cart_repository.clear_items(cart_id=cart.id)
+        for item in sorted(new_order.items, key=lambda x: x.variant_id):
+            outcome = self.inventory_repository.reserve(
+                variant_id=item.variant_id, quantity=item.quantity
+            )
+
+            if outcome in (StockOutcome.INSUFFICIENT, StockOutcome.NOT_FOUND):
+                self.order_repository.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Insufficient stock for {item.variant_sku}",
+                )
         self.order_repository.commit()
         return OrderResponse.model_validate(new_order)
