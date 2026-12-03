@@ -64,6 +64,8 @@ Cart: [`docs/cart-todo.md`](docs/cart-todo.md) documents phase one.
 
 Orders: [`docs/orders-todo.md`](docs/orders-todo.md) documents checkout, lifecycle, and the admin transitions.
 
+Payments: [`docs/payments-todo.md`](docs/payments-todo.md) plans provider integration, hosted checkout sessions, and webhooks.
+
 Inventory: [`docs/inventory-todo.md`](docs/inventory-todo.md) documents stock levels, reservations, and the admin inventory API.
 
 Sessions: [`docs/sessions-and-concurrency.md`](docs/sessions-and-concurrency.md) maps request-scoped sessions, transaction boundaries, and the concurrency trade-offs behind the cart and inventory.
@@ -79,10 +81,13 @@ Set in `.env` (git-ignored):
 | `DATABASE_URL` | SQLAlchemy connection string. |
 | `REDIS_URL` | Redis connection string (required by settings). |
 | `JWT_SECRET` | Token signing key. |
-| `PAYMENT_PROVIDER_API_KEY` | Provider credential. |
-| `PAYMENT_PROVIDER_WEBHOOK_SECRET` | Webhook signature verification. |
+| `PAYMENT_PROVIDER` | `stripe` or `fake`; empty disables payments. |
+| `PAYMENT_PROVIDER_API_KEY` | Stripe secret key (required for `stripe`). |
+| `PAYMENT_PROVIDER_WEBHOOK_SECRET` | Webhook signature verification (required for `stripe`). |
+| `PAYMENT_SUCCESS_URL` | Redirect target after a completed checkout. |
+| `PAYMENT_CANCEL_URL` | Redirect target after a cancelled checkout. |
 
-`PAYMENT_PROVIDER_*` is reserved for the planned Transactions domain and is not read by the app yet.
+Payment settings are optional so the app boots without provider credentials. The Stripe adapter validates its keys when it is constructed, and tests use `PAYMENT_PROVIDER=fake` with no network calls.
 
 ## Roadmap
 

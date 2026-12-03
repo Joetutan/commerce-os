@@ -1,5 +1,5 @@
-"""Shared fixtures: a disposable Postgres test database, isolation, and clients.
-
+"""
+Shared fixtures: a disposable Postgres test database, isolation, and clients.
 The test database name is the configured database plus `_test`, so the
 development database is never touched.
 """
@@ -57,6 +57,8 @@ os.environ["JWT_SECRET"] = "test-secret-" + "x" * 32
 os.environ["JWT_ALGORITHM"] = "HS256"
 os.environ["JWT_ACCESS_TOKEN_EXPIRE_MINUTES"] = "30"
 os.environ["REDIS_URL"] = _ENV.get("REDIS_URL", "redis://localhost:6379/0")
+os.environ["PAYMENT_PROVIDER"] = "fake"
+os.environ["PAYMENT_PROVIDER_WEBHOOK_SECRET"] = "test-webhook-secret"
 
 
 def _ensure_test_database() -> None:
@@ -101,8 +103,9 @@ def _clean_database(_migrate_test_database: None) -> None:
     with get_engine().begin() as connection:
         connection.execute(
             text(
-                "TRUNCATE TABLE order_items, orders, cart_items, carts, inventory, "
-                "product_variants, products, catalogs, users RESTART IDENTITY CASCADE"
+                "TRUNCATE TABLE payment_events, payments, order_items, orders, "
+                "cart_items, carts, inventory, product_variants, products, "
+                "catalogs, users RESTART IDENTITY CASCADE"
             )
         )
 

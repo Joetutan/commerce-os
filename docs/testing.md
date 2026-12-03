@@ -2,7 +2,7 @@
 
 ## Current suite
 
-Eight suites run against a real Postgres database, from HTTP entry down to the schema.
+Nine suites run against a real Postgres database, from HTTP entry down to the schema.
 
 ### Auth (`tests/test_auth_mvp.py`, 10 tests)
 
@@ -166,6 +166,23 @@ Money assertions normalize with `Decimal(str(value))`, so they hold whether Fast
 | `test_admin_double_fulfill_does_not_double_consume` | A repeated fulfill returns `409` and does not consume twice |
 | `test_second_checkout_for_last_unit_returns_409` | Stock `1`: the first checkout wins, the second gets `409` and keeps its cart |
 
+### Payments phase 0 (`tests/test_payments_phase0.py`, 14 tests)
+
+| Test | What it verifies |
+| --- | --- |
+| `test_payment_settings_are_optional` | `Settings` loads with no payment configuration |
+| `test_payment_settings_tolerate_comment_values` | Comment-only `.env` values fall back to defaults |
+| `test_dependency_returns_fake_provider` | `PAYMENT_PROVIDER=fake` selects `FakePaymentProvider` |
+| `test_stripe_provider_requires_an_api_key` | The Stripe adapter fails fast without a secret key |
+| `test_stripe_provider_requires_a_webhook_secret` | The Stripe adapter fails fast without a webhook secret |
+| `test_fake_provider_creates_a_session` | Fake sessions return an id, URL, and expiry |
+| `test_fake_provider_rejects_a_non_positive_amount` | Zero amounts are rejected |
+| `test_fake_provider_parses_a_signed_event` | A valid HMAC signature normalizes the event |
+| `test_fake_provider_rejects_an_invalid_signature` | A bad signature raises `InvalidWebhookSignature` |
+| `test_to_minor_units` | USD, JPY, and KWD round-trip through minor units |
+| `test_to_minor_units_rounds_half_up` | Fractional minor units round half up |
+| `test_to_minor_units_rejects_a_negative_amount` | Negative amounts raise `ValueError` |
+
 ## Running the suite
 
 Postgres must be running:
@@ -217,6 +234,12 @@ Run the inventory integration suite:
 uv run pytest tests/test_inventory_integration.py -q
 ```
 
+Run the payments phase 0 suite:
+
+```bash
+uv run pytest tests/test_payments_phase0.py -q
+```
+
 Run everything:
 
 ```bash
@@ -226,9 +249,9 @@ uv run pytest -q
 Expected:
 
 ```
-........................................................................ [ 80%]
-..................                                                       [100%]
-125 passed
+........................................................................ [ 51%]
+...................................................................      [100%]
+139 passed
 ```
 
 ## How the test database works
@@ -240,6 +263,7 @@ Expected:
 - Creates the test database if it does not exist.
 - Runs `alembic upgrade head` once per test session.
 - Overrides `JWT_SECRET`, `JWT_ALGORITHM`, and expiry for deterministic tests.
+- Sets `PAYMENT_PROVIDER=fake` and a test webhook secret, so payment tests never call the network.
 - Truncates `order_items`, `orders`, `cart_items`, `carts`, `product_variants`, `products`, `catalogs`, and `users` before each test.
 - Provides `client` (TestClient) and `db_session` fixtures.
 
@@ -266,11 +290,16 @@ SQLite would require batch migrations and would not exercise the same constraint
 
 ```
 tests/
-├── conftest.py            # test DB, migrations, isolation, fixtures
-├── test_auth_mvp.py       # MVP auth workflow
-├── test_catalog_mvp.py    # public catalog workflow
-├── test_catalog_admin.py  # catalog admin happy paths
-└── test_cart_mvp.py       # cart workflow and totals
+├── conftest.py                # test DB, migrations, isolation, fixtures
+├── test_auth_mvp.py           # MVP auth workflow
+├── test_catalog_mvp.py        # public catalog workflow
+├── test_catalog_admin.py      # catalog admin happy paths
+├── test_cart_mvp.py           # cart workflow and totals
+├── test_order_mvp.py          # checkout and customer order lifecycle
+├── test_order_admin_mvp.py    # admin order transitions
+├── test_inventory_admin.py    # inventory admin API
+├── test_inventory_integration.py  # cart/checkout/order stock effects
+└── test_payments_phase0.py    # payment settings, adapters, money helpers
 ```
 
 The suites are integration-oriented: they go through FastAPI, the service layer, SQLAlchemy, and Postgres. Unit tests for individual layers are on the waitlist.
