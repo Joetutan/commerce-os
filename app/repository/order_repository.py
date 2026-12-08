@@ -35,6 +35,14 @@ class OrderRepository:
         statement = select(Order).where(Order.user_id == user_id, Order.id == order_id)
         return self.db.scalar(statement)
 
+    def get_order_for_update(self, user_id: UUID, order_id: UUID) -> Order | None:
+        statement = (
+            select(Order)
+            .where(Order.user_id == user_id, Order.id == order_id)
+            .with_for_update()
+        )
+        return self.db.scalar(statement)
+
     def cancel_order(
         self, order_id: UUID, user_id: UUID, expected: OrderStatus
     ) -> bool:

@@ -59,6 +59,8 @@ os.environ["JWT_ACCESS_TOKEN_EXPIRE_MINUTES"] = "30"
 os.environ["REDIS_URL"] = _ENV.get("REDIS_URL", "redis://localhost:6379/0")
 os.environ["PAYMENT_PROVIDER"] = "fake"
 os.environ["PAYMENT_PROVIDER_WEBHOOK_SECRET"] = "test-webhook-secret"
+os.environ["PAYMENT_SUCCESS_URL"] = "http://testserver/checkout/success"
+os.environ["PAYMENT_CANCEL_URL"] = "http://testserver/checkout/cancel"
 
 
 def _ensure_test_database() -> None:

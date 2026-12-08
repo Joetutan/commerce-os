@@ -49,8 +49,8 @@ def currency_exponent(currency: str) -> int:
 
 
 def to_minor_units(amount: Decimal, currency: str) -> int:
-    """Convert a decimal `amount` to integer minor units.
-
+    """
+    Convert a decimal `amount` to integer minor units.
     Raises:
         ValueError: when `amount` is negative.
     """

@@ -2,7 +2,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 
-from app.models.order_model import Order, OrderStatus
+from app.models.order_model import Order, OrderPaymentStatus, OrderStatus
 from app.repository.inventory_repository import InventoryRepository
 from app.repository.order_admin_repository import OrderAdminRepository
 from app.schemas.order_schema import OrderPageResponse, OrderResponse
@@ -25,10 +25,17 @@ class OrderAdminService:
         self.inventory_repository = inventory_repository
 
     def list_orders(
-        self, status: OrderStatus | None, limit: int, offset: int
+        self,
+        status: OrderStatus | None,
+        payment_status: OrderPaymentStatus | None,
+        limit: int,
+        offset: int,
     ) -> OrderPageResponse:
         items, total = self.repository.get_orders(
-            status=status, limit=limit, offset=offset
+            status=status,
+            payment_status=payment_status,
+            limit=limit,
+            offset=offset,
         )
         orders = [OrderResponse.model_validate(item) for item in items]
         return OrderPageResponse(

@@ -18,8 +18,8 @@ class CheckoutSession:
 
 @dataclass(frozen=True)
 class ProviderEvent:
-    """A normalized webhook event.
-
+    """
+    A normalized webhook event.
     Only the fields the payment service needs are promoted; `raw` keeps the
     provider payload for diagnostics.
     """

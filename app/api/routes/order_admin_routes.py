@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.configs.db_connection import get_db
-from app.models.order_model import OrderStatus
+from app.models.order_model import OrderPaymentStatus, OrderStatus
 from app.repository.inventory_repository import InventoryRepository
 from app.repository.order_admin_repository import OrderAdminRepository
 from app.schemas.order_admin_schema import OrderTransition
@@ -31,10 +31,18 @@ def get_order_admin_service(
 def list_all_orders(
     service: Annotated[OrderAdminService, Depends(get_order_admin_service)],
     status: Annotated[OrderStatus | None, Query(alias="status")] = None,
+    payment_status: Annotated[
+        OrderPaymentStatus | None, Query(alias="payment_status")
+    ] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> OrderPageResponse:
-    return service.list_orders(status=status, limit=limit, offset=offset)
+    return service.list_orders(
+        status=status,
+        payment_status=payment_status,
+        limit=limit,
+        offset=offset,
+    )
 
 
 # single order specific order

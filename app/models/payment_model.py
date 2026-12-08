@@ -81,10 +81,21 @@ class Payment(Base):
         server_default=PaymentStatus.CREATING.value,
     )
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
+
+    # Hosted checkout fields: the URL returned on reuse and the provider's
+    # session expiry. Both are null until the provider call succeeds.
+    checkout_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

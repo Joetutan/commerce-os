@@ -8,7 +8,12 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.configs.auth_security import security
-from app.models.order_model import Order, OrderItem, OrderStatus
+from app.models.order_model import (
+    Order,
+    OrderItem,
+    OrderPaymentStatus,
+    OrderStatus,
+)
 from app.models.user_model import User, UserRole
 
 ADMIN_ORDERS_URL = "/api/v1/admin/orders"
@@ -40,6 +45,7 @@ def _make_order(
     user: User,
     *,
     status: OrderStatus = OrderStatus.PENDING,
+    payment_status: OrderPaymentStatus = OrderPaymentStatus.UNPAID,
     total: str = "10.00",
     currency: str = "USD",
     created_at: datetime | None = None,
@@ -49,6 +55,7 @@ def _make_order(
         user_id=user.id,
         customer_email=user.email,
         status=status,
+        payment_status=payment_status,
         subtotal=Decimal(total),
         total=Decimal(total),
         currency=currency,
@@ -168,6 +175,53 @@ def test_list_orders_filters_by_status(
         ).status_code
         == 422
     )
+
+
+def test_list_orders_filters_by_payment_status(
+    client, admin_headers, customer, db_session
+) -> None:
+    _make_order(db_session, customer, payment_status=OrderPaymentStatus.UNPAID)
+    paid = _make_order(db_session, customer, payment_status=OrderPaymentStatus.PAID)
+
+    body = client.get(
+        f"{ADMIN_ORDERS_URL}?payment_status=paid", headers=admin_headers
+    ).json()
+
+    assert body["total"] == 1
+    assert [order["id"] for order in body["items"]] == [str(paid.id)]
+
+    assert (
+        client.get(
+            f"{ADMIN_ORDERS_URL}?payment_status=unknown",
+            headers=admin_headers,
+        ).status_code
+        == 422
+    )
+
+
+def test_list_orders_combines_status_and_payment_status(
+    client, admin_headers, customer, db_session
+) -> None:
+    _make_order(
+        db_session,
+        customer,
+        status=OrderStatus.CONFIRMED,
+        payment_status=OrderPaymentStatus.UNPAID,
+    )
+    matching = _make_order(
+        db_session,
+        customer,
+        status=OrderStatus.CONFIRMED,
+        payment_status=OrderPaymentStatus.PAID,
+    )
+
+    body = client.get(
+        f"{ADMIN_ORDERS_URL}?status=confirmed&payment_status=paid",
+        headers=admin_headers,
+    ).json()
+
+    assert body["total"] == 1
+    assert [order["id"] for order in body["items"]] == [str(matching.id)]
 
 
 def test_list_orders_paginates(client, admin_headers, customer, db_session) -> None:

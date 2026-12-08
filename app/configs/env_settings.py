@@ -71,8 +71,8 @@ class Settings(BaseSettings):
 
 @cache
 def get_settings() -> Settings:
-    """Return the cached settings instance.
-
+    """
+    Return the cached settings instance.
     Because it is cached, changing `.env` requires a process restart.
     """
     return Settings()

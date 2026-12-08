@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -90,7 +90,11 @@ class StripePaymentProvider:
             "cancel_url": cancel_url,
         }
         if expires_at is not None:
-            params["expires_at"] = int(expires_at.timestamp())
+            # Stripe requires the expiry to be at least 30 minutes after
+            # session creation. The value is computed just before this call,
+            # so enforce a small buffer to avoid a boundary rejection.
+            minimum = datetime.now(UTC) + timedelta(minutes=31)
+            params["expires_at"] = int(max(expires_at, minimum).timestamp())
 
         session = stripe.checkout.Session.create(
             **params,

@@ -220,16 +220,46 @@ Unselected alternatives kept for later review:
 - [x] Add `orders.payment_status` and `paid_at`.
 - [x] Add the migration, partial unique index, and `migrations/env.py` imports.
 - [x] Backfill existing orders to `unpaid`.
-- [ ] Add payment fields to `OrderResponse`; add the admin filter.
+- [x] Add payment fields to `OrderResponse`; add the admin filter.
 - [x] Add `payment_events` and `payments` to the conftest truncate list.
 
 ### Phase 2: session
 
-- [ ] Add `PaymentRepository`.
-- [ ] Add `PaymentService.create_session`.
-- [ ] Lock the order row; enforce ownership, payable state, and one open payment.
-- [ ] Call the provider outside the transaction; persist the session id and URL.
-- [ ] Add the route and tests.
+Work in vertical slices. Each slice adds only the route, service, and repository pieces it needs.
+
+**Slice 0: prerequisites**
+
+- [x] Add `payments.checkout_url` and `payments.expires_at` with a migration.
+- [x] Add `PaymentSessionResponse` (`payment_id`, `status`, `checkout_url`, `expires_at`).
+
+**Slice 1: create a session**
+
+- [x] Add `POST /api/v1/orders/{order_id}/payment-session` and its dependency wiring.
+- [x] Lock the order row; enforce ownership and payable state.
+- [x] Create a `creating` payment, set `orders.payment_status = pending`, and commit before the provider call.
+- [x] Call the provider outside the transaction; persist `provider_session_id`, `checkout_url`, and `expires_at`.
+- [x] Add `PaymentRepository.get_open_payment`, `create_payment`, `set_session`, and `mark_failed`.
+- [x] Return a temporary `409` when an open payment already exists. Superseded by Slice 2: an existing `requires_payment` session is reused; `creating` and `processing` still return `409`.
+- [x] On provider failure, mark the payment and order failed and return `502`; retry stays possible.
+- [x] Tests: success, non-owner `404`, non-payable `409`, missing config `503`, provider failure.
+
+**Slice 2: reuse an open session**
+
+- [x] Return the existing session when `requires_payment`, the URL exists, and it is not expired.
+- [x] Return `409 "Payment session is being created"` while the status is `creating`.
+- [x] Return `409 "Payment session expired"` when `expires_at` has passed.
+- [x] Tests: same payment id and URL, no duplicate row, creating and expired cases.
+
+**Slice 3: concurrency**
+
+- [x] Make `set_session` and `mark_failed` conditional on the expected status.
+- [x] Handle an `IntegrityError` or an open payment appearing mid-flight.
+- [x] Tests: simultaneous requests create one session and do not overwrite each other.
+
+**Slice 4: expiry (optional; may move to Phase 4)**
+
+- [x] Decide whether expired `requires_payment` rows return `409` or are swept: **return `409`; the provider expiry webhook remains the source of truth (D4)**.
+- [x] Decide how stale `creating` rows are recovered: **deferred to a Phase 4 reconciliation sweep; Phase 2 returns `409 "Payment session is being created"` and never takes over an in-flight session**.
 
 ### Phase 3: webhook
 
