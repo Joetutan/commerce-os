@@ -37,6 +37,7 @@ class FakePaymentProvider:
         self,
         *,
         order_id: UUID,
+        payment_id: UUID,
         amount: Decimal,
         currency: str,
         success_url: str,
@@ -85,6 +86,10 @@ class FakePaymentProvider:
 
         raw_amount = data.get("amount")
         raw_currency = data.get("currency")
+        provider_session_id = data.get("provider_session_id") or data.get("session_id")
+        provider_payment_id = data.get("provider_payment_id") or data.get(
+            "payment_intent"
+        )
 
         try:
             amount = Decimal(str(raw_amount)) if raw_amount is not None else None
@@ -99,6 +104,12 @@ class FakePaymentProvider:
             amount=amount,
             currency=str(raw_currency).upper() if raw_currency is not None else None,
             raw=body,
+            provider_session_id=(
+                str(provider_session_id) if provider_session_id is not None else None
+            ),
+            provider_payment_id=(
+                str(provider_payment_id) if provider_payment_id is not None else None
+            ),
         )
 
     def sign(self, payload: bytes) -> str:

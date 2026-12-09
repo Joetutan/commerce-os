@@ -17,12 +17,6 @@ from app.payments.protocol import (
 )
 from app.utils.money import to_minor_units
 
-SUPPORTED_EVENTS = {
-    "checkout.session.completed",
-    "checkout.session.expired",
-    "payment_intent.payment_failed",
-}
-
 
 class StripePaymentProvider:
     """Stripe implementation of the `PaymentProvider` protocol."""
@@ -59,6 +53,7 @@ class StripePaymentProvider:
         self,
         *,
         order_id: UUID,
+        payment_id: UUID,
         amount: Decimal,
         currency: str,
         success_url: str,
@@ -71,11 +66,12 @@ class StripePaymentProvider:
             raise ValueError("amount must be positive")
 
         currency_code = currency.upper()
+        metadata = {"order_id": str(order_id), "payment_id": str(payment_id)}
         params: dict[str, Any] = {
             "mode": "payment",
             "client_reference_id": str(order_id),
-            "metadata": {"order_id": str(order_id)},
-            "payment_intent_data": {"metadata": {"order_id": str(order_id)}},
+            "metadata": metadata,
+            "payment_intent_data": {"metadata": metadata},
             "line_items": [
                 {
                     "quantity": 1,
@@ -128,33 +124,42 @@ class StripePaymentProvider:
         except (ValueError, stripe.SignatureVerificationError) as exc:
             raise InvalidWebhookSignature("Invalid Stripe webhook signature") from exc
 
-        if event["type"] not in SUPPORTED_EVENTS:
-            raise ValueError(f"Unsupported Stripe event type: {event['type']}")
-
+        event_type = event["type"]
         obj = event["data"]["object"]
         metadata = obj.get("metadata") or {}
         order_id = self._uuid_or_none(metadata.get("order_id"))
         payment_id = self._uuid_or_none(metadata.get("payment_id"))
+        provider_session_id: str | None = None
+        provider_payment_id: str | None = None
 
-        if event["type"] == "checkout.session.completed":
+        if event_type == "checkout.session.completed":
             order_id = order_id or self._uuid_or_none(obj.get("client_reference_id"))
+            provider_session_id = self._str_or_none(obj.get("id"))
+            provider_payment_id = self._str_or_none(obj.get("payment_intent"))
             amount = self._minor_to_decimal(obj.get("amount_total"))
             currency = obj.get("currency")
-        elif event["type"] == "payment_intent.payment_failed":
+        elif event_type == "payment_intent.payment_failed":
+            provider_payment_id = self._str_or_none(obj.get("id"))
             amount = self._minor_to_decimal(obj.get("amount"))
             currency = obj.get("currency")
-        else:
+        elif event_type == "checkout.session.expired":
+            provider_session_id = self._str_or_none(obj.get("id"))
             amount = self._minor_to_decimal(obj.get("amount_total"))
             currency = obj.get("currency")
+        else:
+            amount = None
+            currency = None
 
         return ProviderEvent(
             event_id=event["id"],
-            event_type=event["type"],
+            event_type=event_type,
             order_id=order_id,
             payment_id=payment_id,
             amount=amount,
             currency=str(currency).upper() if currency else None,
             raw=dict(event),
+            provider_session_id=provider_session_id,
+            provider_payment_id=provider_payment_id,
         )
 
     @staticmethod
@@ -171,3 +176,7 @@ class StripePaymentProvider:
             return UUID(str(value))
         except (ValueError, TypeError) as exc:
             raise ValueError(f"Invalid UUID: {value!r}") from exc
+
+    @staticmethod
+    def _str_or_none(value: Any) -> str | None:
+        return str(value) if value is not None else None

@@ -10,6 +10,7 @@ from app.api.routes.inventory_admin_routes import router as inventory_admin_rout
 from app.api.routes.order_admin_routes import router as order_admin_router
 from app.api.routes.order_routes import router as order_router
 from app.api.routes.payment_routes import router as payment_router
+from app.api.routes.payment_webhook_routes import router as payment_webhook_router
 
 app = FastAPI(title="Commerce-OS e-commerce platform", version="0.1.0")
 
@@ -21,3 +22,4 @@ app.include_router(order_router)
 app.include_router(order_admin_router)
 app.include_router(payment_router)
 app.include_router(inventory_admin_router)
+app.include_router(payment_webhook_router)

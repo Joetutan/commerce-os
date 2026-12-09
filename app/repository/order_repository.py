@@ -4,7 +4,7 @@ from uuid import UUID
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.models.order_model import Order, OrderStatus
+from app.models.order_model import Order, OrderPaymentStatus, OrderStatus
 
 
 class OrderRepository:
@@ -59,6 +59,45 @@ class OrderRepository:
         self.db.add(order)
         self.db.flush()
         return order
+
+    def get_order(self, order_id: UUID) -> Order | None:
+        """Webhook lookup: no user scoping"""
+        statement = select(Order).where(Order.id == order_id)
+        return self.db.scalar(statement)
+
+    def mark_paid(self, order_id: UUID) -> bool:
+        statement = (
+            update(Order)
+            .where(
+                Order.id == order_id,
+                Order.payment_status.in_(
+                    [
+                        OrderPaymentStatus.UNPAID,
+                        OrderPaymentStatus.PENDING,
+                        OrderPaymentStatus.FAILED,
+                    ]
+                ),
+            )
+            .values(payment_status=OrderPaymentStatus.PAID, paid_at=datetime.now(UTC))
+        )
+        return self.db.execute(statement).rowcount > 0
+
+    def mark_payment_failed(self, order_id: UUID) -> bool:
+        statement = (
+            update(Order)
+            .where(
+                Order.id == order_id,
+                Order.payment_status.in_(
+                    [
+                        OrderPaymentStatus.UNPAID,
+                        OrderPaymentStatus.PENDING,
+                        OrderPaymentStatus.FAILED,
+                    ]
+                ),
+            )
+            .values(payment_status=OrderPaymentStatus.FAILED)
+        )
+        return self.db.execute(statement).rowcount > 0
 
     def commit(self) -> None:
         self.db.commit()

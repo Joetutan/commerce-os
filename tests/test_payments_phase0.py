@@ -88,6 +88,7 @@ def test_fake_provider_creates_a_session() -> None:
 
     session = provider.create_checkout_session(
         order_id=uuid4(),
+        payment_id=uuid4(),
         amount=Decimal("25.00"),
         currency="USD",
         success_url="http://localhost/success",
@@ -106,6 +107,7 @@ def test_fake_provider_rejects_a_non_positive_amount() -> None:
     with pytest.raises(ValueError, match="positive"):
         provider.create_checkout_session(
             order_id=uuid4(),
+            payment_id=uuid4(),
             amount=Decimal(0),
             currency="USD",
             success_url="http://localhost/success",

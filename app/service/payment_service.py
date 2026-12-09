@@ -54,10 +54,10 @@ class PaymentService:
             self._reject(status.HTTP_404_NOT_FOUND, "Order not found")
 
         if order.total <= 0:
-                    self._reject(
-                        status.HTTP_409_CONFLICT,
-                        "Order total must be positive",
-                    )
+            self._reject(
+                status.HTTP_409_CONFLICT,
+                "Order total must be positive",
+            )
 
         # Reject orders that cannot be paid. `_reject` rolls back first so the
         # row lock is released before the error reaches the client.
@@ -147,6 +147,7 @@ class PaymentService:
         try:
             session = self.provider.create_checkout_session(
                 order_id=order.id,
+                payment_id=payment.id,
                 amount=payment.amount,
                 currency=payment.currency,
                 success_url=success_url,

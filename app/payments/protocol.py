@@ -31,6 +31,8 @@ class ProviderEvent:
     amount: Decimal | None
     currency: str | None
     raw: dict[str, Any]
+    provider_session_id: str | None = None
+    provider_payment_id: str | None = None
 
 
 class InvalidWebhookSignature(Exception):
@@ -46,6 +48,7 @@ class PaymentProvider(Protocol):
         self,
         *,
         order_id: UUID,
+        payment_id: UUID,
         amount: Decimal,
         currency: str,
         success_url: str,

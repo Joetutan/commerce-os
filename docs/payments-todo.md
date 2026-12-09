@@ -263,13 +263,13 @@ Work in vertical slices. Each slice adds only the route, service, and repository
 
 ### Phase 3: webhook
 
-- [ ] Add `PaymentWebhookService.handle`.
-- [ ] Verify the signature over the raw body.
-- [ ] Insert the event idempotently; duplicates return `200`.
-- [ ] Resolve the payment/order; unknown ids are stored and ignored.
-- [ ] Verify amount and currency.
-- [ ] Apply success, failure, and expiry transitions.
-- [ ] Add the route and tests.
+- [x] Add `PaymentWebhookService.handle`.
+- [x] Verify the signature over the raw body.
+- [x] Insert the event idempotently; duplicates return `200`.
+- [x] Resolve the payment/order; unknown ids are stored and ignored.
+- [x] Verify amount and currency.
+- [x] Apply success, failure, and expiry transitions.
+- [x] Add the route and tests.
 
 ### Phase 4: integration
 
@@ -288,7 +288,7 @@ Work in vertical slices. Each slice adds only the route, service, and repository
 
 ## Tests
 
-`tests/test_payments_mvp.py`, plus order-suite additions. Phase 0 is covered by `tests/test_payments_phase0.py` (settings, fake and Stripe adapters, DI, minor units).
+`tests/test_payments_mvp.py`, plus order-suite additions. Phase 0 is covered by `tests/test_payments_phase0.py` (settings, fake and Stripe adapters, DI, minor units). Phase 3 is covered by `tests/test_payment_webhook.py` (signature, idempotency, resolve/validate, transitions).
 
 Planned phase 1+ coverage:
 

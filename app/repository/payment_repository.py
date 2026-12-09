@@ -1,13 +1,24 @@
-from datetime import datetime
-from uuid import UUID
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID, uuid4
 
 from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.models.payment_model import (
     OPEN_PAYMENT_STATUSES,
     Payment,
+    PaymentEvent,
     PaymentStatus,
+)
+
+WEBHOOK_SOURCE_STATUSES = frozenset(
+    {
+        PaymentStatus.CREATING,
+        PaymentStatus.REQUIRES_PAYMENT,
+        PaymentStatus.PROCESSING,
+    }
 )
 
 
@@ -28,6 +39,125 @@ class PaymentRepository:
             Payment.status.in_(OPEN_PAYMENT_STATUSES),
         )
         return self.db.scalar(statement)
+
+    def get_payment(self, payment_id: UUID) -> Payment | None:
+        return self.db.get(Payment, payment_id)
+
+    def get_payment_by_provider_session_id(
+        self, provider_session_id: str
+    ) -> Payment | None:
+        statement = select(Payment).where(
+            Payment.provider_session_id == provider_session_id
+        )
+        return self.db.scalar(statement)
+
+    def insert_event(
+        self,
+        *,
+        provider: str,
+        provider_event_id: str,
+        event_type: str,
+        payload: dict[str, Any],
+    ) -> UUID | None:
+        """Insert once; return None when the event was already stored"""
+        statement = (
+            insert(PaymentEvent)
+            .values(
+                id=uuid4(),
+                provider=provider,
+                provider_event_id=provider_event_id,
+                event_type=event_type,
+                payload=payload,
+            )
+            .on_conflict_do_nothing(constraint="uq_payment_events_provider_event")
+            .returning(PaymentEvent.id)
+        )
+        return self.db.scalar(statement)
+
+    def mark_event_processed(
+        self,
+        event_id: UUID,
+        *,
+        payment_id: UUID | None,
+        order_id: UUID | None,
+        error: str | None,
+    ) -> None:
+        statement = (
+            update(PaymentEvent)
+            .where(PaymentEvent.id == event_id)
+            .values(
+                payment_id=payment_id,
+                order_id=order_id,
+                processed_at=datetime.now(UTC),
+                processing_error=error,
+            )
+        )
+        self.db.execute(statement.execution_options(synchronize_session=False))
+
+    def _transition_payment(
+        self,
+        payment_id: UUID,
+        *,
+        expected: frozenset[PaymentStatus],
+        target: PaymentStatus,
+        provider_session_id: str | None = None,
+        provider_payment_id: str | None = None,
+    ) -> bool:
+        values: dict[str, Any] = {"status": target}
+        if provider_session_id is not None:
+            values["provider_session_id"] = provider_session_id
+        if provider_payment_id is not None:
+            values["provider_payment_id"] = provider_payment_id
+
+        statement = (
+            update(Payment)
+            .where(
+                Payment.id == payment_id,
+                Payment.status.in_(expected),
+            )
+            .values(**values)
+        )
+        return (
+            self.db.execute(
+                statement.execution_options(synchronize_session=False)
+            ).rowcount
+            > 0
+        )
+
+    def mark_succeeded(
+        self,
+        payment_id: UUID,
+        *,
+        provider_session_id: str | None,
+        provider_payment_id: str | None,
+    ) -> bool:
+        return self._transition_payment(
+            payment_id,
+            expected=WEBHOOK_SOURCE_STATUSES,
+            target=PaymentStatus.SUCCEEDED,
+            provider_session_id=provider_session_id,
+            provider_payment_id=provider_payment_id,
+        )
+
+    def mark_webhook_failed(
+        self,
+        payment_id: UUID,
+        *,
+        provider_payment_id: str | None,
+    ) -> bool:
+        return self._transition_payment(
+            payment_id,
+            expected=WEBHOOK_SOURCE_STATUSES,
+            target=PaymentStatus.FAILED,
+            provider_payment_id=provider_payment_id,
+        )
+
+    def mark_expired(self, payment_id: UUID) -> bool:
+        return self._transition_payment(
+            payment_id,
+            expected=WEBHOOK_SOURCE_STATUSES,
+            target=PaymentStatus.EXPIRED,
+        )
 
     def create_payment(self, payment: Payment) -> Payment:
         """
