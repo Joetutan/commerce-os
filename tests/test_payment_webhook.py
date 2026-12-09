@@ -5,10 +5,12 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.models.order_model import Order, OrderPaymentStatus, OrderStatus
+from app.models.catalog_model import Catalog, Product, ProductStatus, ProductVariant
+from app.models.inventory_model import Inventory
+from app.models.order_model import Order, OrderItem, OrderPaymentStatus, OrderStatus
 from app.models.payment_model import Payment, PaymentEvent, PaymentStatus
 from app.models.user_model import User
 from app.payments.dependencies import get_payment_provider
@@ -68,6 +70,72 @@ def _make_payment(
     db_session.add(payment)
     db_session.commit()
     return payment
+
+
+def _make_tracked_order(
+    db_session: Session,
+    user: User,
+    *,
+    on_hand: int = 5,
+    quantity: int = 2,
+) -> tuple[Order, ProductVariant]:
+    """Order with a real variant and inventory, reserved like checkout does."""
+    catalog = Catalog(slug=f"store-{uuid4().hex[:8]}", name="Store", currency="USD")
+    db_session.add(catalog)
+    db_session.flush()
+
+    product = Product(
+        catalog_id=catalog.id,
+        slug=f"tee-{uuid4().hex[:8]}",
+        name="Tee",
+        status=ProductStatus.ACTIVE,
+    )
+    db_session.add(product)
+    db_session.flush()
+
+    variant = ProductVariant(
+        product_id=product.id,
+        sku=f"SKU-{uuid4().hex[:8]}",
+        name="Black",
+        price=Decimal("5.00"),
+    )
+    db_session.add(variant)
+    db_session.flush()
+
+    db_session.add(Inventory(variant_id=variant.id, on_hand=on_hand, reserved=0))
+
+    order = Order(
+        user_id=user.id,
+        customer_email=user.email,
+        status=OrderStatus.PENDING,
+        payment_status=OrderPaymentStatus.PENDING,
+        subtotal=Decimal("10.00"),
+        total=Decimal("10.00"),
+        currency="USD",
+    )
+    db_session.add(order)
+    db_session.flush()
+    db_session.add(
+        OrderItem(
+            order_id=order.id,
+            product_id=product.id,
+            variant_id=variant.id,
+            product_slug=product.slug,
+            product_name=product.name,
+            variant_sku=variant.sku,
+            variant_name=variant.name,
+            attributes={},
+            unit_price=Decimal("5.00"),
+            quantity=quantity,
+        )
+    )
+    db_session.execute(
+        update(Inventory)
+        .where(Inventory.variant_id == variant.id)
+        .values(reserved=quantity)
+    )
+    db_session.commit()
+    return order, variant
 
 
 def _event(
@@ -204,7 +272,7 @@ def test_success_marks_payment_and_order_paid(client, db_session, customer) -> N
     assert payment.provider_payment_id == "pi_test_1"
     assert order.payment_status == OrderPaymentStatus.PAID
     assert order.paid_at is not None
-    assert order.status == OrderStatus.PENDING
+    assert order.status == OrderStatus.CONFIRMED
 
 
 def test_duplicate_event_is_idempotent(client, db_session, customer) -> None:
@@ -230,6 +298,7 @@ def test_duplicate_event_is_idempotent(client, db_session, customer) -> None:
     order = db_session.get(Order, order.id)
     assert payment.status == PaymentStatus.SUCCEEDED
     assert order.payment_status == OrderPaymentStatus.PAID
+    assert order.status == OrderStatus.CONFIRMED
 
 
 def test_success_resolves_by_provider_session_id(client, db_session, customer) -> None:
@@ -344,7 +413,7 @@ def test_failure_marks_payment_and_order_failed(client, db_session, customer) ->
     assert order.status == OrderStatus.PENDING
 
 
-def test_expiry_marks_payment_expired_and_order_failed(
+def test_expiry_marks_payment_expired_and_order_cancelled(
     client, db_session, customer
 ) -> None:
     order = _make_order(db_session, customer)
@@ -367,7 +436,112 @@ def test_expiry_marks_payment_expired_and_order_failed(
     order = db_session.get(Order, order.id)
     assert payment.status == PaymentStatus.EXPIRED
     assert order.payment_status == OrderPaymentStatus.FAILED
+    assert order.status == OrderStatus.CANCELLED
+    assert order.cancelled_at is not None
+
+
+def test_success_keeps_stock_reserved(client, db_session, customer) -> None:
+    order, variant = _make_tracked_order(db_session, customer)
+    payment = _make_payment(db_session, order)
+
+    response = _post(
+        client,
+        _event(
+            "evt_success_stock",
+            "checkout.session.completed",
+            order_id=order.id,
+            payment_id=payment.id,
+            provider_payment_id="pi_success_stock",
+        ),
+    )
+
+    assert response.status_code == 200
+    db_session.expire_all()
+    order = db_session.get(Order, order.id)
+    inventory = db_session.get(Inventory, variant.id)
+    assert order.status == OrderStatus.CONFIRMED
+    assert inventory.reserved == 2
+    assert inventory.on_hand == 5
+
+
+def test_expiry_cancels_order_and_releases_stock(client, db_session, customer) -> None:
+    order, variant = _make_tracked_order(db_session, customer)
+    payment = _make_payment(db_session, order)
+
+    response = _post(
+        client,
+        _event(
+            "evt_expired_stock",
+            "checkout.session.expired",
+            order_id=order.id,
+            payment_id=payment.id,
+        ),
+    )
+
+    assert response.status_code == 200
+    db_session.expire_all()
+    order = db_session.get(Order, order.id)
+    inventory = db_session.get(Inventory, variant.id)
+    assert order.status == OrderStatus.CANCELLED
+    assert order.payment_status == OrderPaymentStatus.FAILED
+    assert inventory.reserved == 0
+    assert inventory.on_hand == 5
+
+
+def test_failure_keeps_order_pending_and_stock_reserved(
+    client, db_session, customer
+) -> None:
+    order, variant = _make_tracked_order(db_session, customer)
+    payment = _make_payment(db_session, order)
+
+    response = _post(
+        client,
+        _event(
+            "evt_failure_stock",
+            "payment_intent.payment_failed",
+            order_id=order.id,
+            payment_id=payment.id,
+            provider_payment_id="pi_failure_stock",
+        ),
+    )
+
+    assert response.status_code == 200
+    db_session.expire_all()
+    order = db_session.get(Order, order.id)
+    inventory = db_session.get(Inventory, variant.id)
     assert order.status == OrderStatus.PENDING
+    assert order.payment_status == OrderPaymentStatus.FAILED
+    assert inventory.reserved == 2
+
+
+def test_success_after_cancel_does_not_resurrect_order(
+    client, db_session, customer
+) -> None:
+    order = _make_order(db_session, customer)
+    payment = _make_payment(db_session, order)
+    order.status = OrderStatus.CANCELLED
+    db_session.commit()
+
+    response = _post(
+        client,
+        _event(
+            "evt_success_cancelled",
+            "checkout.session.completed",
+            order_id=order.id,
+            payment_id=payment.id,
+            provider_payment_id="pi_race",
+        ),
+    )
+
+    assert response.status_code == 200
+    event = db_session.scalar(select(PaymentEvent))
+    assert event is not None
+    assert event.processing_error is not None
+    assert "success not applied" in event.processing_error
+
+    db_session.expire_all()
+    assert db_session.get(Order, order.id).status == OrderStatus.CANCELLED
+    assert db_session.get(Payment, payment.id).status == PaymentStatus.SUCCEEDED
 
 
 def test_success_does_not_override_a_failed_payment(

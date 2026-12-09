@@ -2,7 +2,7 @@
 
 How Commerce-OS uses SQLAlchemy sessions, where transaction boundaries live, and which concurrency problems the current design does and does not handle.
 
-Scope: current code (`app/configs/db_connection.py`, repositories, services, cart phase one). The goal is a mental model, not an exhaustive SQLAlchemy manual.
+Scope: current code (`app/configs/db_connection.py`, repositories, services, cart phase one, inventory, orders, and payments). Payment-specific boundaries are also mapped in [`payments-overview.md`](payments-overview.md). The goal is a mental model, not an exhaustive SQLAlchemy manual.
 
 ---
 
@@ -112,6 +112,8 @@ def create_cart(self, user_id: UUID) -> Cart:
 ```
 
 A single request can contain **more than one** transaction. The cart get-or-create commits first; the add-item commit comes after. Another request can interleave between them. The design tolerates that because the database constraints hold the invariants (one cart per user, one line per variant).
+
+Payment session creation is the deliberate multi-transaction case. It locks the order and commits a `creating` intent, calls the provider with **no transaction open**, then persists the session in a second transaction. The provider's latency never holds the order lock or a database connection; the trade-off is a stale `creating` row if the process dies between the two commits (manual recovery in the current scope).
 
 `autoflush=False` means `commit()` is still a flush point, and `flush()` is explicit. It does **not** mean writes are deferred until commit if you call `flush()` yourself.
 
@@ -325,6 +327,39 @@ WHERE variant_id = :variant_id AND reserved >= :qty;
 - The status change and the stock change share one transaction and one commit. A failed release or consume rolls back the status change too.
 - The conditional status update is the single-winner guard, so a double cancel or double fulfill cannot apply stock twice.
 
+### 6.8 Payment sessions and webhooks
+
+Payment session creation uses two transactions around a network call:
+
+```text
+TX1  lock order row; INSERT payments(creating);
+     orders.payment_status=pending; COMMIT
+     provider.create_checkout_session(...)      no DB transaction
+TX2  UPDATE payments SET session/url/status
+     WHERE id=... AND status='creating'; COMMIT
+```
+
+- The order row lock serializes two "start payment" requests. The partial unique index `uq_payments_one_open_per_order` is the backstop if both get past the lookup.
+- TX2 is conditional on `status='creating'`. A late or duplicate caller gets `rowcount == 0` and rejects instead of overwriting a newer attempt.
+- A provider failure between TX1 and TX2 marks the attempt `failed`; the order stays `pending` with stock reserved, so a new attempt can be created.
+
+Webhooks invert the pattern: one transaction, because the idempotency guard and the state changes must commit together.
+
+```text
+BEGIN
+  INSERT payment_events ... ON CONFLICT DO NOTHING
+  if no row: duplicate -> COMMIT, no side effects
+  resolve payment/order; validate amount and currency
+  UPDATE payments ... WHERE status IN (open statuses)
+  UPDATE orders   ... WHERE status = expected
+  release stock on expiry
+COMMIT
+```
+
+- The unique `(provider, provider_event_id)` makes duplicate delivery a no-op. Without it, two identical deliveries could both update and both release stock.
+- Conditional payment and order updates resolve success-vs-expiry races. The loser records `processing_error`; it does not overwrite the winner.
+- A failed application still commits the event row and returns `200`, so the provider does not retry. `processing_error` is the audit/reconciliation hook.
+
 ---
 
 ## 7. Decisions and why
@@ -349,6 +384,8 @@ WHERE variant_id = :variant_id AND reserved >= :qty;
 | Conditional `UPDATE ... WHERE` for stock | The guard and the write are one statement, so there is no read-modify-write lost update. |
 | Sort `variant_id` before stock writes | Deterministic lock order avoids deadlocks across overlapping orders. |
 | One transaction for status + stock | A failed release or consume rolls back the transition; status and stock cannot diverge. |
+| Split transaction around the provider call | Keeps network latency out of the order lock and DB connection; a crash can leave a stale `creating` row. |
+| Webhook event id + conditional writes | Duplicate and racing deliveries are resolved by the database, not application checks. |
 
 ---
 
@@ -363,6 +400,8 @@ WHERE variant_id = :variant_id AND reserved >= :qty;
 | Multi-currency carts | When catalog and checkout support more than one currency. |
 | Per-order reservation ledger | Phase 2; phase one keeps one `reserved` counter per variant. |
 | Reservation expiry job | Phase 2; abandoned `pending` orders hold stock until cancelled. |
+| Automatic payment reconciliation | A stale `creating` row or failed webhook application currently needs manual recovery. |
+| Payment outbox/replay | Provider webhooks are trusted to retry; failed applications are only recorded. |
 
 ---
 
@@ -390,7 +429,7 @@ When adding a route or a repository method:
 - API tests use `TestClient`, which runs the real `get_db`; `tests/conftest.py` truncates tables before each test.
 - `db_session` creates a separate `Session` for direct assertions. It uses its own connection, so it only sees committed state.
 - The truncate list is explicit: `order_items, orders, cart_items, carts, inventory, product_variants, products, catalogs, users`, with `RESTART IDENTITY CASCADE`.
-- Cart coverage lives in `tests/test_cart_mvp.py` (22 tests); order coverage is in `tests/test_order_mvp.py` (16) and `tests/test_order_admin_mvp.py` (16). Inventory coverage is in `tests/test_inventory_admin.py` (19) and `tests/test_inventory_integration.py` (16). The cart suite exercises the delta/absolute split at the API level:
+- Cart coverage lives in `tests/test_cart_mvp.py` (22 tests); order coverage is in `tests/test_order_mvp.py` (19) and `tests/test_order_admin_mvp.py` (21). Inventory coverage is in `tests/test_inventory_admin.py` (19) and `tests/test_inventory_integration.py` (16). Payment coverage is in `tests/test_payment_session.py` (22) and `tests/test_payment_webhook.py` (22). The cart suite exercises the delta/absolute split at the API level:
 
 ```python
 # delta: two calls add twice
@@ -417,6 +456,8 @@ Reproducing the true interleaved race needs two sessions/threads and a barrier b
 - Multi-currency is unsupported by decision: the order snapshots the catalog currency, no conversion is performed, and checkout rejects a mixed cart. Deferred.
 - Inventory keeps one `reserved` counter per variant, not a per-order ledger, and has no expiry job. Abandoned `pending` orders hold stock until cancelled. Deferred.
 - The inventory race is covered sequentially (first checkout wins, second gets `409`); a true two-session interleaved race remains on the waitlist.
+- A payment left in `creating` after a crash has no automatic sweep. It blocks new sessions for that order until an operator marks it failed manually or reruns the provider call with the same idempotency key.
+- A webhook that cannot be applied is stored with `processing_error` and returns `200`; there is no local retry, dead-letter queue, or replay job.
 - The cart has no whole-cart clear endpoint (`DELETE /api/v1/cart`); clients remove lines one at a time.
 - Cart migrations are `ebc621a337d9` (tables) and `1eaef2e0039f` (catalog binding + backfill); `alembic check` is clean because `migrations/env.py` imports the cart model.
 
@@ -424,4 +465,4 @@ Reproducing the true interleaved race needs two sessions/threads and a barrier b
 
 ## 12. One-paragraph summary
 
-Each request gets its own session and transaction; services commit, repositories flush. `expire_on_commit=False` keeps objects readable after commit but means loaded collections can go stale, so either mutate through relationships or re-query with `populate_existing`. Concurrent requests are independent transactions, so the database constraints (`unique(user_id)`, `unique(cart_id, variant_id)`, `quantity > 0`, `reserved <= on_hand`) are the only real guarantees; application-level `if` checks can race. Use retries for insert races, SQL expressions for counter updates, conditions in the same `WHERE` for caps, and keep delta semantics (non-idempotent) separate from absolute set semantics (idempotent). Inventory follows the same rules: conditional `UPDATE ... WHERE` for reserve/release/consume, sorted ids for multi-line writes, and one transaction covering both the status change and its stock effect.
+Each request gets its own session and transaction; services commit, repositories flush. `expire_on_commit=False` keeps objects readable after commit but means loaded collections can go stale, so either mutate through relationships or re-query with `populate_existing`. Concurrent requests are independent transactions, so the database constraints (`unique(user_id)`, `unique(cart_id, variant_id)`, `quantity > 0`, `reserved <= on_hand`, the partial payment index, and the unique event id) are the only real guarantees; application-level `if` checks can race. Use retries for insert races, SQL expressions for counter updates, conditions in the same `WHERE` for caps, and keep delta semantics (non-idempotent) separate from absolute set semantics (idempotent). Inventory follows the same rules: conditional `UPDATE ... WHERE` for reserve/release/consume, sorted ids for multi-line writes, and one transaction covering both the status change and its stock effect. Payments add one deliberate split: the provider call runs between two commits so it never holds the order lock, and the webhook compensates by applying the event id and all state changes in one transaction.

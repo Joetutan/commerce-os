@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.configs.auth_security import security
 from app.models.catalog_model import Catalog, Product, ProductStatus, ProductVariant
 from app.models.inventory_model import Inventory
+from app.models.order_model import Order, OrderPaymentStatus
 from app.models.user_model import User, UserRole
 
 ORDERS_URL = "/api/v1/orders"
@@ -137,6 +138,13 @@ def _checkout_ok(client, headers, variant_id, quantity: int = 1) -> dict:
     response = _checkout(client, headers)
     assert response.status_code == 201
     return response.json()
+
+
+def _mark_paid(db_session: Session, order_id: str) -> None:
+    """Mark an order paid so the fulfillment gate passes."""
+    order = db_session.get(Order, UUID(order_id))
+    order.payment_status = OrderPaymentStatus.PAID
+    db_session.commit()
 
 
 @pytest.fixture
@@ -329,6 +337,7 @@ def test_admin_fulfill_consumes_stock(
 ) -> None:
     _track(db_session, catalog["tee"], on_hand=5)
     order = _checkout_ok(client, headers, catalog["tee"].id, quantity=2)
+    _mark_paid(db_session, order["id"])
     assert (
         _transition(client, admin_headers, order["id"], "confirmed").status_code == 200
     )
@@ -358,6 +367,7 @@ def test_admin_double_fulfill_does_not_double_consume(
 ) -> None:
     _track(db_session, catalog["tee"], on_hand=5)
     order = _checkout_ok(client, headers, catalog["tee"].id, quantity=2)
+    _mark_paid(db_session, order["id"])
     assert (
         _transition(client, admin_headers, order["id"], "confirmed").status_code == 200
     )

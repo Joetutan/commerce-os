@@ -307,7 +307,7 @@ This keeps the lock short and the network call outside the database.
 
 ### Failure here
 
-If the provider succeeded but the conditional update matches no row, the payment advanced elsewhere: return `409 "Payment session changed while being created"` and do not overwrite the newer state. If the database write itself fails, there is an orphan provider session; the idempotency key helps on retry, and reconciliation is deferred.
+If the provider succeeded but the conditional update matches no row, the payment advanced elsewhere: return `409 "Payment session changed while being created"` and do not overwrite the newer state. If the database write itself fails, there is an orphan provider session; the idempotency key helps on retry. There is no automatic reconciliation in this scope: a stale `creating` row is resolved manually by an operator — mark the payment and order `failed`, or rerun the provider call with the same idempotency key (see `payments-todo.md`, Phase 2 Slice 4).
 
 ## Step 5 — Return `checkout_url`
 

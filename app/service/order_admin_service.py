@@ -6,6 +6,7 @@ from app.models.order_model import Order, OrderPaymentStatus, OrderStatus
 from app.repository.inventory_repository import InventoryRepository
 from app.repository.order_admin_repository import OrderAdminRepository
 from app.schemas.order_schema import OrderPageResponse, OrderResponse
+from app.service.order_cancellation_service import OrderCancellationService
 
 ALLOWED = {
     OrderStatus.PENDING: frozenset({OrderStatus.CONFIRMED, OrderStatus.CANCELLED}),
@@ -20,9 +21,11 @@ class OrderAdminService:
         self,
         repository: OrderAdminRepository,
         inventory_repository: InventoryRepository,
+        cancellation_service: OrderCancellationService,
     ) -> None:
         self.repository = repository
         self.inventory_repository = inventory_repository
+        self.cancellation_service = cancellation_service
 
     def list_orders(
         self,
@@ -68,6 +71,21 @@ class OrderAdminService:
                 detail=f"Cannot move {order.status} to {target}",
             )
 
+        if target == OrderStatus.CANCELLED:
+            self.cancellation_service.cancel(order)
+            self.repository.commit()
+            return OrderResponse.model_validate(
+                self.repository.get_order_by_id(order_id=order_id)
+            )
+
+        if (
+            target == OrderStatus.FULFILLED
+            and order.payment_status != OrderPaymentStatus.PAID
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="Payment required"
+            )
+
         if not self.repository.transition_order(
             order_id=order_id, expected=order.status, target=target
         ):
@@ -76,7 +94,10 @@ class OrderAdminService:
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Order changed; retry",
             )
-        self.apply_inventory_effect(order, target)
+        """self.apply_inventory_effect(order, target)"""
+
+        if target == OrderStatus.FULFILLED:
+            self.consume_stock(order)
 
         self.repository.commit()
         return OrderResponse.model_validate(

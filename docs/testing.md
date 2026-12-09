@@ -2,7 +2,7 @@
 
 ## Current suite
 
-Nine suites run against a real Postgres database, from HTTP entry down to the schema.
+Eleven suites (191 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
 
 ### Auth (`tests/test_auth_mvp.py`, 10 tests)
 
@@ -82,7 +82,7 @@ Nine suites run against a real Postgres database, from HTTP entry down to the sc
 
 Money assertions normalize with `Decimal(str(value))`, so they hold whether FastAPI serializes `Decimal` as a string or a number.
 
-### Orders (`tests/test_order_mvp.py`, 16 tests)
+### Orders (`tests/test_order_mvp.py`, 19 tests)
 
 | Test | What it verifies |
 | --- | --- |
@@ -100,10 +100,13 @@ Money assertions normalize with `Decimal(str(value))`, so they hold whether Fast
 | `test_get_order_of_another_user_returns_404` | Another user's order and an unknown id both return `404` |
 | `test_cancel_pending_order_sets_status_and_timestamp` | Cancel sets `cancelled` and `cancelled_at` |
 | `test_cancel_non_pending_order_returns_409` | Only `pending` orders can be cancelled |
+| `test_cancel_while_payment_pending_returns_409` | `payment_status=pending` returns `409 "Payment in progress"` and keeps the order `pending` |
+| `test_cancel_paid_order_returns_409` | `payment_status=paid` returns `409 "Refund required"` and keeps the order `pending` |
+| `test_cancel_unpaid_order_expires_open_session` | Cancel closes the latest provider session, expires the local attempt, and releases stock |
 | `test_cancel_twice_returns_409` | A cancelled order cannot be cancelled again |
 | `test_cancel_another_users_order_returns_404` | Cancelling another user's order is a `404` |
 
-### Orders admin (`tests/test_order_admin_mvp.py`, 16 tests)
+### Orders admin (`tests/test_order_admin_mvp.py`, 21 tests)
 
 | Test | What it verifies |
 | --- | --- |
@@ -111,11 +114,16 @@ Money assertions normalize with `Decimal(str(value))`, so they hold whether Fast
 | `test_list_orders_returns_every_users_orders_newest_first` | Admins see all users' orders, newest first |
 | `test_list_orders_returns_an_empty_page` | An empty table returns the expected envelope |
 | `test_list_orders_filters_by_status` | `?status=` filters; an unknown status returns `422` |
+| `test_list_orders_filters_by_payment_status` | `?payment_status=` filters; an unknown value returns `422` |
+| `test_list_orders_combines_status_and_payment_status` | Both filters apply together |
 | `test_list_orders_paginates` | `limit`/`offset` slice and echo in the envelope |
 | `test_get_order_returns_any_users_order` | Detail works across users and includes snapshotted items |
 | `test_get_unknown_order_returns_404` | Unknown id returns `404 "Order not found"` |
 | `test_transition_pending_to_confirmed` | Valid transition persists `confirmed` and returns it |
-| `test_transition_confirmed_to_fulfilled` | Valid transition persists `fulfilled` |
+| `test_transition_confirmed_to_fulfilled` | A paid `confirmed` order moves to `fulfilled` |
+| `test_transition_to_fulfilled_requires_paid` | Unpaid fulfillment returns `409 "Payment required"` and leaves the order `confirmed` |
+| `test_transition_cancel_paid_order_returns_409` | Paid cancel returns `409 "Refund required"` and keeps the order `confirmed` |
+| `test_transition_cancel_while_payment_pending_returns_409` | Pending payment cancel returns `409 "Payment in progress"` and keeps the order `pending` |
 | `test_transition_pending_to_cancelled_sets_timestamp` | Admin cancel sets `cancelled_at` |
 | `test_transition_rejects_invalid_moves` | `fulfilled → *`, `cancelled → *`, `pending → fulfilled`, and same-status moves return `409` (parametrized) |
 | `test_transition_unknown_order_returns_404` | Transitioning an unknown id returns `404` |
@@ -183,6 +191,57 @@ Money assertions normalize with `Decimal(str(value))`, so they hold whether Fast
 | `test_to_minor_units_rounds_half_up` | Fractional minor units round half up |
 | `test_to_minor_units_rejects_a_negative_amount` | Negative amounts raise `ValueError` |
 
+### Payments session (`tests/test_payment_session.py`, 22 tests)
+
+| Test | What it verifies |
+| --- | --- |
+| `test_create_session_success` | Creates a `requires_payment` attempt, persists the URL and expiry, and sets the order `payment_status=pending` |
+| `test_create_session_requires_auth` | The route returns `401` without a token |
+| `test_create_session_rejects_non_owner` | Another user's order returns `404` |
+| `test_create_session_rejects_non_pending_order` | A `confirmed`/`cancelled` order returns `409` |
+| `test_create_session_rejects_paid_or_refunded_order` | `paid` and `refunded` orders return `409` (parametrized) |
+| `test_create_session_rejects_zero_total` | A zero total returns `409 "Order total must be positive"` |
+| `test_create_session_requires_config` | Missing success/cancel URLs return `503 "Payments are not configured"` |
+| `test_create_session_provider_failure` | Provider error returns `502`, marks the attempt `failed`, and leaves the order payable |
+| `test_create_session_retry_after_failure` | A retry creates a new attempt after the failed one |
+| `test_create_session_reuses_open_payment` | A second call returns the same payment id and URL |
+| `test_create_session_rejects_payment_still_creating` | An in-flight attempt returns `409 "Payment session is being created"` |
+| `test_create_session_rejects_expired_payment` | A past `expires_at` returns `409 "Payment session expired"` |
+| `test_create_session_rejects_incomplete_payment` | An open row without a URL returns `409 "Payment session is incomplete"` |
+| `test_create_session_rejects_processing_payment` | `processing` returns `409 "Payment is processing"` |
+| `test_create_session_recovers_when_open_payment_appears_mid_flight` | The partial unique index race reuses the winner instead of duplicating |
+| `test_create_session_returns_409_when_session_advanced` | A late `set_session` loses to a newer state and returns `409` |
+| `test_set_session_is_conditional` | Repository-level guard: only a `creating` row can be completed |
+| `test_mark_failed_transitions_creating_payment` | Repository-level guard: `creating -> failed` succeeds |
+| `test_mark_failed_is_noop_for_closed_payment` | Repository-level guard: terminal rows are not rewritten |
+
+### Payments webhook (`tests/test_payment_webhook.py`, 22 tests)
+
+| Test | What it verifies |
+| --- | --- |
+| `test_webhook_requires_a_signature` | A missing signature returns `400` |
+| `test_webhook_rejects_a_bad_signature` | A bad HMAC returns `400` |
+| `test_webhook_rejects_an_unknown_provider` | A path provider mismatch returns `404` |
+| `test_webhook_rejects_malformed_json` | Invalid JSON returns `400` |
+| `test_success_marks_payment_and_order_paid` | Success sets `succeeded`, `paid`, `paid_at`, and `confirmed` |
+| `test_duplicate_event_is_idempotent` | A repeated event id has no side effects |
+| `test_success_resolves_by_provider_session_id` | Resolution falls back to the provider session id |
+| `test_success_resolves_by_order_open_payment` | Resolution falls back to the order's open attempt |
+| `test_success_does_not_resurrect_an_expired_payment` | A late success cannot revive an expired attempt |
+| `test_failure_marks_payment_and_order_failed` | Failure sets `failed`/`failed` and keeps the order `pending` |
+| `test_expiry_marks_payment_expired_and_order_cancelled` | Expiry sets `expired`/`failed`, cancels the order, and sets `cancelled_at` |
+| `test_success_keeps_stock_reserved` | Success does not consume or release the reservation |
+| `test_expiry_cancels_order_and_releases_stock` | Expiry returns `reserved` to the pool |
+| `test_failure_keeps_order_pending_and_stock_reserved` | A retryable failure leaves stock held |
+| `test_success_after_cancel_does_not_resurrect_order` | Late success records `processing_error` and keeps the order cancelled |
+| `test_success_does_not_override_a_failed_payment` | A success cannot rewrite a terminal failed attempt |
+| `test_unknown_payment_is_stored_and_ignored` | Unknown ids are stored with `processing_error` and return `200` |
+| `test_amount_mismatch_is_stored_and_ignored` | Amount mismatch is stored and ignored |
+| `test_currency_mismatch_is_stored_and_ignored` | Currency mismatch is stored and ignored |
+| `test_missing_amount_is_stored_and_ignored` | Missing amount/currency is stored and ignored |
+| `test_unknown_event_type_is_stored_and_ignored` | Unsupported event types are stored and ignored |
+| `test_insert_event_is_idempotent` | Repository-level unique event insert returns `None` on replay |
+
 ## Running the suite
 
 Postgres must be running:
@@ -240,6 +299,18 @@ Run the payments phase 0 suite:
 uv run pytest tests/test_payments_phase0.py -q
 ```
 
+Run the payment session suite:
+
+```bash
+uv run pytest tests/test_payment_session.py -q
+```
+
+Run the payment webhook suite:
+
+```bash
+uv run pytest tests/test_payment_webhook.py -q
+```
+
 Run everything:
 
 ```bash
@@ -249,9 +320,10 @@ uv run pytest -q
 Expected:
 
 ```
-........................................................................ [ 51%]
-...................................................................      [100%]
-139 passed
+........................................................................ [ 37%]
+........................................................................ [ 75%]
+...............................................                          [100%]
+191 passed
 ```
 
 ## How the test database works
@@ -264,7 +336,7 @@ Expected:
 - Runs `alembic upgrade head` once per test session.
 - Overrides `JWT_SECRET`, `JWT_ALGORITHM`, and expiry for deterministic tests.
 - Sets `PAYMENT_PROVIDER=fake` and a test webhook secret, so payment tests never call the network.
-- Truncates `order_items`, `orders`, `cart_items`, `carts`, `product_variants`, `products`, `catalogs`, and `users` before each test.
+- Truncates `payment_events`, `payments`, `order_items`, `orders`, `cart_items`, `carts`, `inventory`, `product_variants`, `products`, `catalogs`, and `users` before each test.
 - Provides `client` (TestClient) and `db_session` fixtures.
 
 The test database is separate from the development database. Tests never write to `commerce_db_dev`.
@@ -299,7 +371,9 @@ tests/
 ├── test_order_admin_mvp.py    # admin order transitions
 ├── test_inventory_admin.py    # inventory admin API
 ├── test_inventory_integration.py  # cart/checkout/order stock effects
-└── test_payments_phase0.py    # payment settings, adapters, money helpers
+├── test_payments_phase0.py    # payment settings, adapters, money helpers
+├── test_payment_session.py    # hosted session create, reuse, and races
+└── test_payment_webhook.py    # signature, validation, transitions, stock
 ```
 
 The suites are integration-oriented: they go through FastAPI, the service layer, SQLAlchemy, and Postgres. Unit tests for individual layers are on the waitlist.

@@ -9,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 from app.configs.db_connection import get_db
 from app.payments.dependencies import get_payment_provider
 from app.payments.protocol import InvalidWebhookSignature, PaymentProvider
+from app.repository.inventory_repository import InventoryRepository
 from app.repository.order_repository import OrderRepository
 from app.repository.payment_repository import PaymentRepository
 from app.service.payment_webhook_service import PaymentWebhookService
@@ -23,6 +24,7 @@ def get_payment_webhook_service(
     return PaymentWebhookService(
         payment_repository=PaymentRepository(db),
         order_repository=OrderRepository(db),
+        inventory_repository=InventoryRepository(db),
         provider=provider,
     )
 

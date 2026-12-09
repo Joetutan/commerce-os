@@ -20,3 +20,11 @@ def get_payment_provider() -> PaymentProvider:
         return StripePaymentProvider(settings)
 
     raise RuntimeError("PAYMENT_PROVIDER must be 'stripe' or 'fake'")
+
+
+def get_optional_payment_provider() -> PaymentProvider | None:
+    """Return the configured provider, or None when payments are disabled."""
+    settings = get_settings()
+    if settings.payment_provider is None:
+        return None
+    return get_payment_provider()

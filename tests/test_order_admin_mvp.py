@@ -279,7 +279,12 @@ def test_transition_pending_to_confirmed(
 def test_transition_confirmed_to_fulfilled(
     client, admin_headers, customer, db_session
 ) -> None:
-    order = _make_order(db_session, customer, status=OrderStatus.CONFIRMED)
+    order = _make_order(
+        db_session,
+        customer,
+        status=OrderStatus.CONFIRMED,
+        payment_status=OrderPaymentStatus.PAID,
+    )
 
     response = _transition(client, admin_headers, order.id, "fulfilled")
 
@@ -288,6 +293,57 @@ def test_transition_confirmed_to_fulfilled(
 
     db_session.expire_all()
     assert db_session.get(Order, order.id).status == OrderStatus.FULFILLED
+
+
+def test_transition_to_fulfilled_requires_paid(
+    client, admin_headers, customer, db_session
+) -> None:
+    order = _make_order(db_session, customer, status=OrderStatus.CONFIRMED)
+
+    response = _transition(client, admin_headers, order.id, "fulfilled")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Payment required"
+
+    db_session.expire_all()
+    assert db_session.get(Order, order.id).status == OrderStatus.CONFIRMED
+
+
+def test_transition_cancel_paid_order_returns_409(
+    client, admin_headers, customer, db_session
+) -> None:
+    order = _make_order(
+        db_session,
+        customer,
+        status=OrderStatus.CONFIRMED,
+        payment_status=OrderPaymentStatus.PAID,
+    )
+
+    response = _transition(client, admin_headers, order.id, "cancelled")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Refund required"
+
+    db_session.expire_all()
+    assert db_session.get(Order, order.id).status == OrderStatus.CONFIRMED
+
+
+def test_transition_cancel_while_payment_pending_returns_409(
+    client, admin_headers, customer, db_session
+) -> None:
+    order = _make_order(
+        db_session,
+        customer,
+        payment_status=OrderPaymentStatus.PENDING,
+    )
+
+    response = _transition(client, admin_headers, order.id, "cancelled")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Payment in progress"
+
+    db_session.expire_all()
+    assert db_session.get(Order, order.id).status == OrderStatus.PENDING
 
 
 def test_transition_pending_to_cancelled_sets_timestamp(

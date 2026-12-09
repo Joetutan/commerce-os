@@ -21,6 +21,15 @@ WEBHOOK_SOURCE_STATUSES = frozenset(
     }
 )
 
+CANCEL_EXPIRABLE_STATUSES = frozenset(
+    {
+        PaymentStatus.CREATING,
+        PaymentStatus.REQUIRES_PAYMENT,
+        PaymentStatus.PROCESSING,
+        PaymentStatus.FAILED,
+    }
+)
+
 
 class PaymentRepository:
     """Persistence for payment attempts.
@@ -50,6 +59,28 @@ class PaymentRepository:
             Payment.provider_session_id == provider_session_id
         )
         return self.db.scalar(statement)
+
+    def get_latest_payment_for_order(self, order_id: UUID) -> Payment | None:
+        """Return the most recent attempt, closed or open for cancellation"""
+        statement = (
+            select(Payment)
+            .where(Payment.order_id == order_id)
+            .order_by(Payment.created_at.desc(), Payment.id.desc())
+            .limit(1)
+        )
+
+        return self.db.scalar(statement)
+
+    def expire_attempt(self, payment_id: UUID) -> bool:
+        """
+        Expire any attempt that is not already terminal
+        Unlike 'mark_expired', this also covers a 'failed' attempt whose
+        provider session may still be open
+        (a Stripe payment intent can fail while its Checkout Session stays open for a retry)
+        """
+        return self._transition_payment(
+            payment_id, expected=CANCEL_EXPIRABLE_STATUSES, target=PaymentStatus.EXPIRED
+        )
 
     def insert_event(
         self,

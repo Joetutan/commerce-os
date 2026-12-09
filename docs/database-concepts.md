@@ -1,6 +1,6 @@
 # Database Concepts Applied
 
-A short reference for the database ideas used by the inventory phase and, by extension, checkout and the order lifecycle. It is a summary, not a tutorial; the full inventory design is in [`inventory-todo.md`](inventory-todo.md) and the session rules are in [`sessions-and-concurrency.md`](sessions-and-concurrency.md).
+A short reference for the database ideas used by the inventory, checkout, order, and payment phases. It is a summary, not a tutorial; the full inventory design is in [`inventory-todo.md`](inventory-todo.md), the payment flow is in [`payments-overview.md`](payments-overview.md), and the session rules are in [`sessions-and-concurrency.md`](sessions-and-concurrency.md).
 
 ---
 
@@ -199,7 +199,63 @@ Concepts:
 
 ---
 
-## 10. Where each concept appears
+## 10. Payments: state machines, a partial index, and event idempotency
+
+Payments add a second state machine next to order status:
+
+- `orders.payment_status` tracks the money (`unpaid`, `pending`, `paid`, `failed`, `refunded`).
+- `payments.status` tracks one hosted attempt (`creating`, `requires_payment`, `processing`, `succeeded`, `failed`, `expired`, `refunded`).
+
+At most one attempt per order may be open:
+
+```sql
+CREATE UNIQUE INDEX uq_payments_one_open_per_order
+ON payments (order_id)
+WHERE status IN ('creating', 'requires_payment', 'processing');
+```
+
+A partial index makes "open" a database rule, not a service convention. A second insert while an attempt is open fails, and the service re-reads and reuses the winner.
+
+Event idempotency uses the same idea:
+
+```sql
+UNIQUE (provider, provider_event_id)
+```
+
+`insert_event` uses `ON CONFLICT DO NOTHING ... RETURNING id`; no returned id means this delivery was already processed.
+
+Payment and order transitions are conditional writes:
+
+```sql
+UPDATE payments
+SET status = 'succeeded', ...
+WHERE id = :payment_id
+  AND status IN ('creating', 'requires_payment', 'processing');
+
+UPDATE orders
+SET status = 'confirmed', payment_status = 'paid', paid_at = now()
+WHERE id = :order_id
+  AND status = 'pending'
+  AND payment_status IN ('unpaid', 'pending', 'failed');
+```
+
+`rowcount == 0` means another path already advanced the row; the webhook stores `processing_error` instead of overwriting it.
+
+Webhook handling is one transaction: insert the event, resolve and validate amount/currency, apply the conditional payment and order updates, release stock on expiry, and commit. A failed application is still stored and returns `200`; the provider will not retry it, so `processing_error` is the audit trail.
+
+Session creation is deliberately split around a network call:
+
+```text
+TX1: lock order, INSERT payments(creating), orders.payment_status=pending, COMMIT
+network: provider.create_checkout_session(...)
+TX2: UPDATE payments SET ... WHERE status='creating', COMMIT
+```
+
+This keeps the order row lock and a database connection out of the provider's latency window. The trade-off is a stale `creating` row if the process dies between TX1 and TX2; recovery is manual in the current scope (see `payments-todo.md`, Phase 2 Slice 4).
+
+---
+
+## 11. Where each concept appears
 
 | Concept | Applied in |
 | --- | --- |
@@ -214,5 +270,9 @@ Concepts:
 | Rollback on failure | Checkout reservation, cancel release, fulfill consume |
 | `ON DELETE CASCADE` / `SET NULL` | Inventory cascades; order item snapshots survive variant deletion |
 | Backfill migration | `INSERT ... SELECT` grouped from open orders |
+| Partial unique index | `uq_payments_one_open_per_order` (one open payment attempt) |
+| Event idempotency | `payment_events` unique `(provider, provider_event_id)` + `ON CONFLICT DO NOTHING` |
+| Two-phase transaction | Payment session intent → provider call → session persist |
+| Conditional state transitions | `PaymentRepository` and `OrderRepository` webhook writes |
 | Identity-map hygiene | `populate_existing=True`, `synchronize_session=False` |
 | Test isolation | `TRUNCATE ... RESTART IDENTITY CASCADE` |

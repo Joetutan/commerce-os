@@ -1,6 +1,6 @@
 # Manual Test Data
 
-Sample users, products, variants, carts, and inventory for exercising the auth, catalog, cart, inventory, and order routes by hand.
+Sample users, products, variants, carts, inventory, orders, and payments for exercising the auth, catalog, cart, inventory, order, and payment routes by hand.
 
 Assumes the API is running at `http://127.0.0.1:8000` and the database is migrated:
 
@@ -469,7 +469,188 @@ Expected checks:
 
 ---
 
-## 5. Handy mutations
+## 5. Payments (fake provider)
+
+The fake provider is offline and signs webhooks with HMAC-SHA256, so it exercises the full lifecycle without a Stripe account. For the transition table and code map, see [`payments-overview.md`](payments-overview.md). Set these in `.env` and restart the API:
+
+```bash
+PAYMENT_PROVIDER=fake
+PAYMENT_PROVIDER_WEBHOOK_SECRET=whsec_manual
+PAYMENT_SUCCESS_URL=http://127.0.0.1:8000/payment/success
+PAYMENT_CANCEL_URL=http://127.0.0.1:8000/payment/cancel
+```
+
+`PAYMENT_PROVIDER=stripe` requires a real API key and webhook secret. The app still boots without them, but payment-session calls fail when the Stripe adapter is constructed.
+
+### Start a session
+
+Use a fresh order. Clear the cart, add two tees, and check out:
+
+```bash
+for ITEM in $(curl -sS "$BASE/api/v1/cart" -H "Authorization: Bearer $ALICE_TOKEN" | jq -r '.items[].id'); do
+  curl -sS -o /dev/null -X DELETE "$BASE/api/v1/cart/items/$ITEM" \
+    -H "Authorization: Bearer $ALICE_TOKEN"
+done
+
+curl -sS -o /dev/null -X POST "$BASE/api/v1/cart/items" \
+  -H "Authorization: Bearer $ALICE_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"variant_id\":\"$TEE_VARIANT\",\"quantity\":2}"
+
+ORDER=$(curl -sS -X POST "$BASE/api/v1/orders/checkout" \
+  -H "Authorization: Bearer $ALICE_TOKEN")
+ORDER_ID=$(echo "$ORDER" | jq -r .id)
+ORDER_TOTAL=$(echo "$ORDER" | jq -r .total)
+ORDER_CURRENCY=$(echo "$ORDER" | jq -r .currency)
+echo "$ORDER" | jq '{status, payment_status, total, currency}'
+# pending, unpaid, "39.98", "USD"
+
+SESSION=$(curl -sS -X POST "$BASE/api/v1/orders/$ORDER_ID/payment-session" \
+  -H "Authorization: Bearer $ALICE_TOKEN")
+echo "$SESSION" | jq '{payment_id, status, checkout_url, expires_at}'
+PAYMENT_ID=$(echo "$SESSION" | jq -r .payment_id)
+# 200, requires_payment, https://fake.local/checkout/cs_test_...
+```
+
+Calling the endpoint again while the attempt is open returns the same `payment_id` and URL.
+
+### Sign and post an event
+
+The fake provider signs the exact request body:
+
+```bash
+sign() {
+  python -c "import hashlib,hmac,sys; print(hmac.new(b'whsec_manual', sys.stdin.buffer.read(), hashlib.sha256).hexdigest())"
+}
+
+post_event() {
+  curl -sS -X POST "$BASE/api/v1/webhooks/payments/fake" \
+    -H 'Content-Type: application/json' \
+    -H "x-webhook-signature: $(sign < "$1")" \
+    --data-binary @"$1" | jq .
+}
+```
+
+Every event needs a unique `id`, a `type`, and a `data` object with `payment_id`, `order_id`, `amount`, and `currency` matching the payment. `amount` may be a string or a number.
+
+### Success
+
+```bash
+cat > payment-success.json <<JSON
+{"id":"evt_manual_success","type":"checkout.session.completed","data":{"payment_id":"$PAYMENT_ID","order_id":"$ORDER_ID","amount":"$ORDER_TOTAL","currency":"$ORDER_CURRENCY","provider_payment_id":"pi_manual_success"}}
+JSON
+
+post_event payment-success.json
+# {"status":"ok"}
+
+curl -sS "$BASE/api/v1/orders/$ORDER_ID" \
+  -H "Authorization: Bearer $ALICE_TOKEN" | jq '{status, payment_status, paid_at}'
+# confirmed, paid, timestamp
+```
+
+Repeating the same event `id` returns `200` and changes nothing. Stock stays reserved after success; only fulfillment consumes it.
+
+### Failure and retry
+
+Create a second order and session:
+
+```bash
+for ITEM in $(curl -sS "$BASE/api/v1/cart" -H "Authorization: Bearer $ALICE_TOKEN" | jq -r '.items[].id'); do
+  curl -sS -o /dev/null -X DELETE "$BASE/api/v1/cart/items/$ITEM" \
+    -H "Authorization: Bearer $ALICE_TOKEN"
+done
+
+curl -sS -o /dev/null -X POST "$BASE/api/v1/cart/items" \
+  -H "Authorization: Bearer $ALICE_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"variant_id\":\"$TEE_VARIANT\",\"quantity\":1}"
+
+FAILURE_ORDER=$(curl -sS -X POST "$BASE/api/v1/orders/checkout" \
+  -H "Authorization: Bearer $ALICE_TOKEN")
+FAILURE_ORDER_ID=$(echo "$FAILURE_ORDER" | jq -r .id)
+FAILURE_TOTAL=$(echo "$FAILURE_ORDER" | jq -r .total)
+FAILURE_CURRENCY=$(echo "$FAILURE_ORDER" | jq -r .currency)
+
+FAILURE_SESSION=$(curl -sS -X POST "$BASE/api/v1/orders/$FAILURE_ORDER_ID/payment-session" \
+  -H "Authorization: Bearer $ALICE_TOKEN")
+FAILURE_PAYMENT_ID=$(echo "$FAILURE_SESSION" | jq -r .payment_id)
+
+cat > payment-failure.json <<JSON
+{"id":"evt_manual_failure","type":"payment_intent.payment_failed","data":{"payment_id":"$FAILURE_PAYMENT_ID","order_id":"$FAILURE_ORDER_ID","amount":"$FAILURE_TOTAL","currency":"$FAILURE_CURRENCY","provider_payment_id":"pi_manual_failure"}}
+JSON
+
+post_event payment-failure.json
+curl -sS "$BASE/api/v1/orders/$FAILURE_ORDER_ID" \
+  -H "Authorization: Bearer $ALICE_TOKEN" | jq '{status, payment_status}'
+# pending, failed
+```
+
+The order stays `pending`, stock stays reserved, and `POST /payment-session` again creates a **new** payment attempt.
+
+### Expiry
+
+Create a third order and session, then send `checkout.session.expired`:
+
+```bash
+for ITEM in $(curl -sS "$BASE/api/v1/cart" -H "Authorization: Bearer $ALICE_TOKEN" | jq -r '.items[].id'); do
+  curl -sS -o /dev/null -X DELETE "$BASE/api/v1/cart/items/$ITEM" \
+    -H "Authorization: Bearer $ALICE_TOKEN"
+done
+
+curl -sS -o /dev/null -X POST "$BASE/api/v1/cart/items" \
+  -H "Authorization: Bearer $ALICE_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"variant_id\":\"$TEE_VARIANT\",\"quantity\":1}"
+
+EXPIRY_ORDER=$(curl -sS -X POST "$BASE/api/v1/orders/checkout" \
+  -H "Authorization: Bearer $ALICE_TOKEN")
+EXPIRY_ORDER_ID=$(echo "$EXPIRY_ORDER" | jq -r .id)
+EXPIRY_TOTAL=$(echo "$EXPIRY_ORDER" | jq -r .total)
+EXPIRY_CURRENCY=$(echo "$EXPIRY_ORDER" | jq -r .currency)
+
+EXPIRY_SESSION=$(curl -sS -X POST "$BASE/api/v1/orders/$EXPIRY_ORDER_ID/payment-session" \
+  -H "Authorization: Bearer $ALICE_TOKEN")
+EXPIRY_PAYMENT_ID=$(echo "$EXPIRY_SESSION" | jq -r .payment_id)
+
+cat > payment-expired.json <<JSON
+{"id":"evt_manual_expired","type":"checkout.session.expired","data":{"payment_id":"$EXPIRY_PAYMENT_ID","order_id":"$EXPIRY_ORDER_ID","amount":"$EXPIRY_TOTAL","currency":"$EXPIRY_CURRENCY"}}
+JSON
+
+post_event payment-expired.json
+curl -sS "$BASE/api/v1/orders/$EXPIRY_ORDER_ID" \
+  -H "Authorization: Bearer $ALICE_TOKEN" | jq '{status, payment_status}'
+# cancelled, failed
+```
+
+### Guards
+
+| Action | Expected |
+| --- | --- |
+| Cancel while the hosted session is open (`payment_status=pending`) | `409 "Payment in progress"` |
+| Cancel the paid order | `409 "Refund required"` |
+| Admin confirm an unpaid order, then fulfill | `409 "Payment required"` |
+| Webhook with a bad signature | `400 "Invalid webhook signature"` |
+| Webhook path other than `/fake` | `404 "Unknown payment provider"` |
+| Amount or currency mismatch | `200`; stored with `processing_error`, no state change |
+
+The success order is already `confirmed`, so admin fulfillment consumes stock directly. The failure order must be confirmed by an admin first; fulfillment then hits the paid gate.
+
+### Inspect the ledger
+
+```bash
+set -a && . ./.env && set +a
+docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c \
+  "select status, provider_session_id, provider_payment_id, amount, currency
+   from payments order by created_at desc limit 5;"
+```
+
+Clean up the generated payload files when done:
+
+```bash
+rm -f payment-success.json payment-failure.json payment-expired.json
+```
+
+## 6. Handy mutations
 
 ### Update a product
 
@@ -508,7 +689,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
 
 ---
 
-## 6. Edge cases to try
+## 7. Edge cases to try
 
 | Case | Command | Expected |
 | --- | --- | --- |
@@ -542,7 +723,7 @@ Only send fields you intend to change in `PATCH` bodies; do not send `null` for 
 
 ---
 
-## 7. Cleanup
+## 8. Cleanup
 
 Remove the seed data:
 
@@ -550,6 +731,15 @@ Remove the seed data:
 set -a && . ./.env && set +a
 
 docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
+delete from payment_events
+where order_id in (
+  select id from orders
+  where customer_email in ('admin@example.com','alice@example.com','bob@example.com')
+);
+
+delete from orders
+where customer_email in ('admin@example.com','alice@example.com','bob@example.com');
+
 delete from products
 where slug in ('classic-tee','everyday-hoodie','vintage-cap',
                'winter-scarf','sample-mug','trail-sneaker');
@@ -568,5 +758,5 @@ Full dev reset (destroys every row in these tables):
 
 ```bash
 docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c \
-  "truncate table order_items, orders, inventory, cart_items, carts, product_variants, products, catalogs, users restart identity cascade;"
+  "truncate table payment_events, payments, order_items, orders, inventory, cart_items, carts, product_variants, products, catalogs, users restart identity cascade;"
 ```

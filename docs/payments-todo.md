@@ -1,14 +1,16 @@
 # Payments Todo
 
-Phase one is **planned**; Phase 0 scaffolding is in place, but there is no payment schema or route yet. Payments covers hosted checkout and webhook-driven status through Stripe. Payment state is separate from `OrderStatus`.
+Payments is **implemented** through Phase 4: `payments` / `payment_events`, hosted checkout sessions, signed webhooks, and the order and inventory effects. Payment state is separate from `OrderStatus`. Phase 5 documentation is complete.
 
 Currency is **catalog-based**: the order snapshots the catalog currency at checkout, the provider charges that currency, and no conversion happens. Multi-currency is deferred.
 
+For the current flow, status ledgers, and code map, see [`payments-overview.md`](payments-overview.md).
+
 ## Scope
 
-In: Stripe behind an adapter plus a fake for tests; hosted checkout; full payments; `payments` and `payment_events`; `orders.payment_status` and `paid_at`; session and webhook routes; order/inventory effects; tests and docs.
+In: Stripe behind an adapter plus a fake for tests; hosted checkout; payment lifecycle; `payments` and `payment_events`; `orders.payment_status` and `paid_at`; session and webhook routes; order/inventory effects; tests and docs.
 
-Out: refunds, saved methods, subscriptions, multi-currency, tax/shipping/discounts, checkout idempotency, queues/outbox, reconciliation, notifications, observability.
+Out: refunds, saved methods, subscriptions, multi-currency, tax/shipping/discounts, checkout idempotency, queues/outbox, automatic reconciliation, notifications, observability.
 
 ## Architecture
 
@@ -259,7 +261,7 @@ Work in vertical slices. Each slice adds only the route, service, and repository
 **Slice 4: expiry (optional; may move to Phase 4)**
 
 - [x] Decide whether expired `requires_payment` rows return `409` or are swept: **return `409`; the provider expiry webhook remains the source of truth (D4)**.
-- [x] Decide how stale `creating` rows are recovered: **deferred to a Phase 4 reconciliation sweep; Phase 2 returns `409 "Payment session is being created"` and never takes over an in-flight session**.
+- [x] Decide how stale `creating` rows are recovered: **no automatic sweep in this scope (accepted risk).** Phase 2 returns `409 "Payment session is being created"` and never takes over an in-flight session. A row left in `creating` after the provider timeout is treated as abandoned and resolved manually by an operator: mark the payment `failed` (and the order payment `failed`) so a new session can be created, or rerun the provider call with the same idempotency key (`payment.id`) to recover the session. No reconciliation job, queue, or worker is added.
 
 ### Phase 3: webhook
 
@@ -273,34 +275,40 @@ Work in vertical slices. Each slice adds only the route, service, and repository
 
 ### Phase 4: integration
 
-- [ ] Auto-confirm on success.
-- [ ] Cancel and release on `checkout.session.expired`.
-- [ ] Keep pending on retryable failure.
-- [ ] Block cancel while paying.
-- [ ] Expire the open provider session on unpaid cancel.
-- [ ] Block paid cancel.
-- [ ] Require paid to fulfill.
-- [ ] Update existing order tests.
+- [x] Auto-confirm on success.
+- [x] Cancel and release on `checkout.session.expired`.
+- [x] Keep pending on retryable failure.
+- [x] Block cancel while paying.
+- [x] Expire the open provider session on unpaid cancel.
+- [x] Block paid cancel.
+- [x] Require paid to fulfill.
+- [x] Update existing order tests.
 
 ### Phase 5: docs
 
-- [ ] Update `orders-todo.md`, `testing.md`, `manual-test-data.md`, `README.md`, `database-concepts.md`, and `sessions-and-concurrency.md`.
+- [x] Update `orders-todo.md`, `testing.md`, `manual-test-data.md`, `README.md`, `database-concepts.md`, and `sessions-and-concurrency.md`.
 
 ## Tests
 
-`tests/test_payments_mvp.py`, plus order-suite additions. Phase 0 is covered by `tests/test_payments_phase0.py` (settings, fake and Stripe adapters, DI, minor units). Phase 3 is covered by `tests/test_payment_webhook.py` (signature, idempotency, resolve/validate, transitions).
+The suite is 191 tests. Payments coverage:
 
-Planned phase 1+ coverage:
+- `tests/test_payments_phase0.py` (14) — settings, DI, fake and Stripe adapters, minor units.
+- `tests/test_payment_session.py` (22) — auth, owner scoping, create/reuse, non-payable orders, provider failure and retry, stale/incomplete/processing attempts, concurrency.
+- `tests/test_payment_webhook.py` (22) — signature, duplicate delivery, unknown ids, amount/currency validation, success/failure/expiry transitions, stock effects, races.
+- `tests/test_order_mvp.py` (19) and `tests/test_order_admin_mvp.py` (21) — cancel guards and the paid-to-fulfil gate.
+- `tests/test_inventory_integration.py` (16) — reserve/release/consume through the order lifecycle.
 
-- Session: auth, owner scoping, create/reuse, non-payable order, provider failure.
-- Webhook: bad signature, duplicate, unknown ids, amount/currency mismatch.
-- Lifecycle: success, retryable failure, expiry release, paid-cancel block, fulfill gate.
+Covered behavior:
+
+- Session: auth, owner scoping, create/reuse, non-payable order, provider failure, retry after failure, expired/incomplete/processing attempts, concurrent creation.
+- Webhook: bad signature, duplicate, unknown ids, amount/currency mismatch, success, retryable failure, expiry release.
+- Lifecycle: success auto-confirms, failure keeps pending and reserved, expiry cancels and releases, paid-cancel block, pending-cancel block, fulfill gate.
 - Races: duplicate webhooks apply once; success vs cancel resolves by conditional update.
-- Regression: existing auth, catalog, cart, order, and inventory suites pass.
+- Regression: auth, catalog, cart, order, and inventory suites pass.
 
 ## Deferred
 
-Refunds, saved methods, subscriptions, multi-currency, checkout idempotency, queues/outbox, reconciliation, notifications, tax/shipping/discounts, observability.
+Refunds, saved methods, subscriptions, multi-currency, checkout idempotency, queues/outbox, automatic reconciliation (including stale `creating` recovery, which is manual — see Phase 2, Slice 4), notifications, tax/shipping/discounts, observability.
 
 ## Dependencies
 
