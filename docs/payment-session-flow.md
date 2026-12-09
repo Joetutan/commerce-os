@@ -243,7 +243,7 @@ The service commits the intent first, calls the provider, then opens a second sh
 D9 defers HTTP-level checkout idempotency, but the provider still needs a key:
 
 ```python
-idempotency_key=str(payment.id)
+idempotency_key = str(payment.id)
 ```
 
 If the same provider call is retried after a timeout, Stripe returns the same session instead of creating a second one.
