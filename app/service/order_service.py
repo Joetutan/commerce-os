@@ -10,6 +10,7 @@ from app.repository.cart_repository import CartRepository
 from app.repository.inventory_repository import InventoryRepository, StockOutcome
 from app.repository.order_repository import OrderRepository
 from app.schemas.order_schema import OrderPageResponse, OrderResponse
+from app.service.order_cancellation_service import OrderCancellationService
 
 
 class OrderService:
@@ -18,10 +19,12 @@ class OrderService:
         order_repository: OrderRepository,
         cart_repository: CartRepository,
         inventory_repository: InventoryRepository,
+        cancellation_service: OrderCancellationService,
     ) -> None:
         self.order_repository = order_repository
         self.cart_repository = cart_repository
         self.inventory_repository = inventory_repository
+        self.cancellation_service = cancellation_service
 
     def list_orders(
         self, user: User, status: OrderStatus | None, limit: int, offset: int
@@ -63,7 +66,9 @@ class OrderService:
                 detail=f"Order is {order.status} and cannot be cancelled",
             )
 
-        if not self.order_repository.cancel_order(
+        self.cancellation_service.cancel(order)
+
+        """if not self.order_repository.cancel_order(
             order_id=order_id, user_id=user_id, expected=OrderStatus.PENDING
         ):
             self.order_repository.rollback()
@@ -80,7 +85,7 @@ class OrderService:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=f"Could not release stock for {item.variant_sku}",
-                )
+                )"""
         self.order_repository.commit()
 
         return OrderResponse.model_validate(

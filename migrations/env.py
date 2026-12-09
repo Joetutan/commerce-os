@@ -7,6 +7,7 @@ import app.models.cart_model
 import app.models.catalog_model
 import app.models.inventory_model
 import app.models.order_model
+import app.models.payment_model
 import app.models.user_model  # noqa:F401
 from app.configs.db_connection import Base
 from app.configs.env_settings import get_settings

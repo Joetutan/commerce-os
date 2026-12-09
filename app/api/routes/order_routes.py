@@ -7,17 +7,34 @@ from sqlalchemy.orm import Session
 from app.configs.db_connection import get_db
 from app.models.order_model import OrderStatus
 from app.models.user_model import User
+from app.payments.dependencies import get_optional_payment_provider
+from app.payments.protocol import PaymentProvider
 from app.repository.cart_repository import CartRepository
 from app.repository.inventory_repository import InventoryRepository
 from app.repository.order_repository import OrderRepository
+from app.repository.payment_repository import PaymentRepository
 from app.schemas.order_schema import OrderPageResponse, OrderResponse
+from app.service.order_cancellation_service import OrderCancellationService
 from app.service.order_service import OrderService
 from app.utils.auth_dependencies import get_current_user
 
 
-def get_order_service(db: Annotated[Session, Depends(get_db)]) -> OrderService:
+def get_order_service(
+    db: Annotated[Session, Depends(get_db)],
+    provider: Annotated[PaymentProvider | None, Depends(get_optional_payment_provider)],
+) -> OrderService:
+    order_repository = OrderRepository(db)
+    inventory_repository = InventoryRepository(db)
     return OrderService(
-        OrderRepository(db), CartRepository(db), InventoryRepository(db)
+        order_repository=order_repository,
+        cart_repository=CartRepository(db),
+        inventory_repository=inventory_repository,
+        cancellation_service=OrderCancellationService(
+            order_repository=order_repository,
+            inventory_repository=inventory_repository,
+            payment_repository=PaymentRepository(db),
+            provider=provider,
+        ),
     )
 
 

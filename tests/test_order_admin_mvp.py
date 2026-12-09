@@ -8,7 +8,12 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.configs.auth_security import security
-from app.models.order_model import Order, OrderItem, OrderStatus
+from app.models.order_model import (
+    Order,
+    OrderItem,
+    OrderPaymentStatus,
+    OrderStatus,
+)
 from app.models.user_model import User, UserRole
 
 ADMIN_ORDERS_URL = "/api/v1/admin/orders"
@@ -40,6 +45,7 @@ def _make_order(
     user: User,
     *,
     status: OrderStatus = OrderStatus.PENDING,
+    payment_status: OrderPaymentStatus = OrderPaymentStatus.UNPAID,
     total: str = "10.00",
     currency: str = "USD",
     created_at: datetime | None = None,
@@ -49,6 +55,7 @@ def _make_order(
         user_id=user.id,
         customer_email=user.email,
         status=status,
+        payment_status=payment_status,
         subtotal=Decimal(total),
         total=Decimal(total),
         currency=currency,
@@ -170,6 +177,53 @@ def test_list_orders_filters_by_status(
     )
 
 
+def test_list_orders_filters_by_payment_status(
+    client, admin_headers, customer, db_session
+) -> None:
+    _make_order(db_session, customer, payment_status=OrderPaymentStatus.UNPAID)
+    paid = _make_order(db_session, customer, payment_status=OrderPaymentStatus.PAID)
+
+    body = client.get(
+        f"{ADMIN_ORDERS_URL}?payment_status=paid", headers=admin_headers
+    ).json()
+
+    assert body["total"] == 1
+    assert [order["id"] for order in body["items"]] == [str(paid.id)]
+
+    assert (
+        client.get(
+            f"{ADMIN_ORDERS_URL}?payment_status=unknown",
+            headers=admin_headers,
+        ).status_code
+        == 422
+    )
+
+
+def test_list_orders_combines_status_and_payment_status(
+    client, admin_headers, customer, db_session
+) -> None:
+    _make_order(
+        db_session,
+        customer,
+        status=OrderStatus.CONFIRMED,
+        payment_status=OrderPaymentStatus.UNPAID,
+    )
+    matching = _make_order(
+        db_session,
+        customer,
+        status=OrderStatus.CONFIRMED,
+        payment_status=OrderPaymentStatus.PAID,
+    )
+
+    body = client.get(
+        f"{ADMIN_ORDERS_URL}?status=confirmed&payment_status=paid",
+        headers=admin_headers,
+    ).json()
+
+    assert body["total"] == 1
+    assert [order["id"] for order in body["items"]] == [str(matching.id)]
+
+
 def test_list_orders_paginates(client, admin_headers, customer, db_session) -> None:
     oldest = _make_order(
         db_session, customer, created_at=datetime(2026, 1, 1, tzinfo=UTC)
@@ -225,7 +279,12 @@ def test_transition_pending_to_confirmed(
 def test_transition_confirmed_to_fulfilled(
     client, admin_headers, customer, db_session
 ) -> None:
-    order = _make_order(db_session, customer, status=OrderStatus.CONFIRMED)
+    order = _make_order(
+        db_session,
+        customer,
+        status=OrderStatus.CONFIRMED,
+        payment_status=OrderPaymentStatus.PAID,
+    )
 
     response = _transition(client, admin_headers, order.id, "fulfilled")
 
@@ -234,6 +293,57 @@ def test_transition_confirmed_to_fulfilled(
 
     db_session.expire_all()
     assert db_session.get(Order, order.id).status == OrderStatus.FULFILLED
+
+
+def test_transition_to_fulfilled_requires_paid(
+    client, admin_headers, customer, db_session
+) -> None:
+    order = _make_order(db_session, customer, status=OrderStatus.CONFIRMED)
+
+    response = _transition(client, admin_headers, order.id, "fulfilled")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Payment required"
+
+    db_session.expire_all()
+    assert db_session.get(Order, order.id).status == OrderStatus.CONFIRMED
+
+
+def test_transition_cancel_paid_order_returns_409(
+    client, admin_headers, customer, db_session
+) -> None:
+    order = _make_order(
+        db_session,
+        customer,
+        status=OrderStatus.CONFIRMED,
+        payment_status=OrderPaymentStatus.PAID,
+    )
+
+    response = _transition(client, admin_headers, order.id, "cancelled")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Refund required"
+
+    db_session.expire_all()
+    assert db_session.get(Order, order.id).status == OrderStatus.CONFIRMED
+
+
+def test_transition_cancel_while_payment_pending_returns_409(
+    client, admin_headers, customer, db_session
+) -> None:
+    order = _make_order(
+        db_session,
+        customer,
+        payment_status=OrderPaymentStatus.PENDING,
+    )
+
+    response = _transition(client, admin_headers, order.id, "cancelled")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Payment in progress"
+
+    db_session.expire_all()
+    assert db_session.get(Order, order.id).status == OrderStatus.PENDING
 
 
 def test_transition_pending_to_cancelled_sets_timestamp(

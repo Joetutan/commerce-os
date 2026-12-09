@@ -1,8 +1,8 @@
 # Orders Todo
 
-Phase one is **implemented** (pending merge). Orders are the financial record of a purchase; the cart is only intent. Unlike the cart, an order snapshots product and pricing data at checkout time and keeps it immutable.
+The orders slice is **implemented**. Orders are the financial record of a purchase; the cart is only intent. Unlike the cart, an order snapshots product and pricing data at checkout time and keeps it immutable.
 
-Phase one is synchronous and database-only: no payment provider calls and no background jobs. Inventory reservation is part of checkout.
+Checkout and the order lifecycle are synchronous and database-only, and inventory reservation is part of checkout. Payments are an optional, separate layer: after checkout the customer creates a hosted session, and a signed webhook updates `payment_status` and, on success or expiry, `status`. See [`payments-overview.md`](payments-overview.md).
 
 ## Status
 
@@ -15,9 +15,10 @@ Phase one is synchronous and database-only: no payment provider calls and no bac
 | `OrderService` / `OrderAdminService` | Done |
 | Customer routes (`/api/v1/orders`) | Done |
 | Admin routes (`/api/v1/admin/orders`) | Done |
-| Integration tests `tests/test_order_mvp.py` (16) and `tests/test_order_admin_mvp.py` (16) | Done |
+| Integration tests `tests/test_order_mvp.py` (19) and `tests/test_order_admin_mvp.py` (21) | Done |
 | Inventory integration (reserve, release, consume) | Done |
-| Docs | This file and [`testing.md`](testing.md) |
+| Payment sessions, webhooks, and lifecycle guards | Done |
+| Docs | This file, [`payments-overview.md`](payments-overview.md), and [`testing.md`](testing.md) |
 
 See [`sessions-and-concurrency.md`](sessions-and-concurrency.md) for the session, transaction, and locking reasoning that the checkout step builds on.
 
@@ -72,9 +73,8 @@ The order slice is wired end to end. `*` marks the order-specific pieces.
 Wired:
   Inventory     ──►  advisory cart check, reserve at checkout,
                      release on cancel, consume on fulfill
-
-Future, not wired yet:
-  Transactions  ──►  payment_status, kept separate from OrderStatus
+  Payments      ──►  hosted checkout session; signed webhook;
+                     paid-to-fulfil gate and cancel guards
 ```
 
 ### Checkout: one transaction
@@ -125,7 +125,8 @@ In scope (phase one, happy path):
 
 Out of scope (phase two and later):
 
-- Payment capture, refunds, and provider webhooks.
+- Refunds, saved payment methods, and subscriptions.
+- Automatic payment reconciliation (stale `creating` recovery is manual).
 - Tax, shipping, discounts, and multi-currency.
 - Emails, notifications, and background jobs.
 - Idempotency keys for checkout.
@@ -160,8 +161,16 @@ Rules:
 
 - Transitions are validated in the service against a single `ALLOWED_TRANSITIONS` mapping.
 - The write is conditional: `UPDATE orders SET status = :to WHERE id = :id AND status = :expected`. `rowcount == 0` means the order is missing or the current status no longer allows the change; return `404` for a missing/foreign order and `409` for a stale or invalid transition.
-- Payment is **not** part of `status`. The future Transactions domain adds a separate `payment_status` axis so the lifecycle does not need to be redesigned.
+- Payment is **not** part of `status`. A separate `orders.payment_status` axis tracks the money so the lifecycle does not need to be redesigned.
 - `cancelled_at` is set when moving to `cancelled`; other transitions only move `updated_at`.
+
+Payment guards:
+
+- `confirmed -> fulfilled` requires `payment_status = paid`; otherwise `409 "Payment required"`.
+- Cancel is blocked while `payment_status = pending` (`409 "Payment in progress"`) or `paid` (`409 "Refund required"`).
+- Success webhooks move `pending -> confirmed` and set `paid` / `paid_at`.
+- Expiry webhooks cancel the order, set `payment_status = failed`, and release stock.
+- A retryable failure leaves the order `pending` with stock reserved, so another session can be started.
 
 ## Data model
 
@@ -237,7 +246,7 @@ Rules:
 - **The cart row stays.** Only `cart_items` are deleted, so the next `GET /cart` returns the same empty cart.
 - **Reserve stock in the same transaction.** Lines are reserved in `variant_id` order; any insufficient line rolls back the order and the cart clear. A missing inventory row means untracked and unlimited.
 
-Payment session creation happens after commit and remains deferred. Inventory reservation is wired into checkout and does not change the route.
+Payment session creation is a separate route after checkout (`POST /orders/{id}/payment-session`); it does not change checkout. Inventory reservation is wired into checkout and does not change the route.
 
 ## API surface
 
@@ -246,6 +255,7 @@ All customer routes require a bearer token and live under `/api/v1/orders`.
 | Method | Path | Purpose | Success |
 | --- | --- | --- | --- |
 | `POST` | `/api/v1/orders` | Check out the current cart | `201` |
+| `POST` | `/api/v1/orders/{order_id}/payment-session` | Create or reuse a hosted checkout session | `200` |
 | `GET` | `/api/v1/orders` | List own orders, newest first, `limit`/`offset` | `200` |
 | `GET` | `/api/v1/orders/{order_id}` | Own order detail with snapshot items | `200` |
 | `POST` | `/api/v1/orders/{order_id}/cancel` | `pending -> cancelled` | `200` |
@@ -254,9 +264,11 @@ Admin routes require an admin token and live under `/api/v1/admin/orders`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/v1/admin/orders` | All orders, optional `status` filter, `limit`/`offset` |
+| `GET` | `/api/v1/admin/orders` | All orders, optional `status` and `payment_status` filters, `limit`/`offset` |
 | `GET` | `/api/v1/admin/orders/{order_id}` | Any order detail |
 | `POST` | `/api/v1/admin/orders/{order_id}/transition` | Body `{"status": "confirmed"}`; guarded by the state machine |
+
+A provider webhook (no bearer token, but a valid signature) lives at `POST /api/v1/webhooks/payments/{provider}`.
 
 Status codes:
 
@@ -265,8 +277,10 @@ Status codes:
 | `401` | Missing or invalid token |
 | `403` | Non-admin calls an admin route |
 | `404` | Unknown order, or another user's order on a customer route |
-| `409` | Empty cart, inactive product at checkout, mixed catalog/currency, or invalid/stale transition |
+| `409` | Empty cart, inactive product at checkout, mixed catalog/currency, invalid/stale transition, payment guard, or stock guard |
 | `422` | Invalid payload, for example an unknown target status |
+| `502` | A provider call failed (session creation or session expiry) |
+| `503` | Payments are not configured |
 
 Returning `404` for another user's order avoids leaking its existence.
 
@@ -276,6 +290,8 @@ Returning `404` for another user's order avoids leaking its existence.
 {
   "id": "0f2c1d5e-2a3b-4c5d-8e9f-1a2b3c4d5e6f",
   "status": "pending",
+  "payment_status": "unpaid",
+  "paid_at": null,
   "currency": "USD",
   "subtotal": "39.98",
   "total": "39.98",
@@ -321,7 +337,11 @@ Notes:
 - The client never sends prices, totals, or currency.
 - A cart binds to one catalog on its first add; checkout revalidates every line against `carts.catalog_id`. Adding from another catalog returns `409`.
 - Phase one is single-currency: the order snapshots `currency` from the catalog and performs no conversion. A cart that mixes catalogs or currencies is rejected with `409`. Multi-currency is deferred.
-- An order starts as `pending`.
+- An order starts as `pending` with `payment_status = unpaid`.
+- Payment is a separate axis. Session creation moves `payment_status` to `pending`; a success webhook sets `paid` and `paid_at`; failure and expiry set `failed`.
+- Success auto-confirms (`pending -> confirmed`) in the same transaction. Failure leaves the order `pending` with stock reserved so the customer can retry.
+- Expiry cancels the order and releases stock.
+- Cancelling is blocked while payment is `pending` or `paid`; fulfilling requires `paid`.
 - Only the owning customer can read or cancel their order.
 - Customers can cancel only while `pending`; admins can cancel `pending` or `confirmed`.
 - Prices and names are immutable after checkout, even if the catalog changes.
@@ -336,16 +356,23 @@ Notes:
 - `CartRepository.clear_items` deletes the lines and resets `carts.catalog_id` inside the checkout transaction.
 - `OrderService.checkout` loads the cart, validates the catalog and currency, inserts the order and items, clears the cart, then commits once.
 - `OrderService.cancel_order` and `OrderAdminService.transition_order` use the conditional `UPDATE ... WHERE status = expected` pattern.
+- `OrderCancellationService` is the shared cancel policy for both customer and admin routes: it enforces the payment guards, closes an open provider session, expires the local attempt, cancels the order, and releases stock.
+- `PaymentService.create_session` locks the order, commits a `creating` intent, calls the provider outside the transaction, then persists the session under a `WHERE status = 'creating'` guard.
+- `PaymentWebhookService.handle` applies a signed event in one transaction and records the outcome in `payment_events`.
 - `OrderResponse.model_validate(order)` maps the snapshots via `from_attributes`; `line_total` and `total_quantity` are computed fields, so it never reads the live catalog.
 - Existing clients of the cart see no change; checkout is additive.
 
 ## Tests
 
-`tests/test_order_mvp.py` (16) covers the customer flow: auth, checkout totals and snapshots, empty/double checkout, archived product, mixed catalog/currency, cart reset, list/pagination/filtering, detail scoping, and cancel rules.
+`tests/test_order_mvp.py` (19) covers the customer flow: auth, checkout totals and snapshots, empty/double checkout, archived product, mixed catalog/currency, cart reset, list/pagination/filtering, detail scoping, and cancel rules including the pending-payment and paid guards.
 
-`tests/test_order_admin_mvp.py` (16) covers admin list/detail/transition: `401`/`403`, all-user listing, filters, pagination, valid transitions, `cancelled_at`, invalid moves, and unknown orders/statuses.
+`tests/test_order_admin_mvp.py` (21) covers admin list/detail/transition: `401`/`403`, all-user listing, status and payment filters, pagination, valid transitions, `cancelled_at`, the paid-to-fulfil gate, payment-blocked cancels, invalid moves, and unknown orders/statuses.
 
-`tests/test_inventory_integration.py` (16) covers the stock side of checkout and the lifecycle: cart availability, reservation and rollback, customer cancel release, admin confirm/fulfill/cancel effects, and the sequential last-unit race.
+`tests/test_inventory_integration.py` (16) covers the stock side of checkout and the lifecycle: cart availability, reservation and rollback, customer cancel release, admin confirm/fulfill/cancel effects, and the sequential last-unit race. Fulfillment cases mark the order paid first so they exercise the gate.
+
+`tests/test_payment_session.py` (22) covers session creation, reuse, provider failure/retry, stale and in-flight attempts, and concurrent creation.
+
+`tests/test_payment_webhook.py` (22) covers signatures, duplicate delivery, amount/currency validation, success/failure/expiry transitions, stock effects, and races.
 
 Race coverage (two sessions plus a barrier) is tracked in [`testing-waitlist.md`](testing-waitlist.md).
 
@@ -361,6 +388,8 @@ Race coverage (two sessions plus a barrier) is tracked in [`testing-waitlist.md`
 - [x] Add admin routes behind `require_admin`.
 - [x] Add `tests/test_order_mvp.py`, `tests/test_order_admin_mvp.py`, and update the conftest truncate list.
 - [x] Integrate inventory reservation, release, and consume into checkout, cancel, and admin transitions.
+- [x] Integrate payment sessions and signed webhooks: auto-confirm on success, fail on retryable failure, cancel and release on expiry.
+- [x] Add the paid-to-fulfil gate and the pending/paid cancel guards.
 - [x] Update `docs/testing.md`, `docs/sessions-and-concurrency.md`, `README.md`, and `docs/manual-test-data.md`.
 
 ## Decisions settled
@@ -368,7 +397,9 @@ Race coverage (two sessions plus a barrier) is tracked in [`testing-waitlist.md`
 - Snapshot catalog and pricing data at checkout; never read live prices for an order.
 - `SET NULL` FKs plus snapshots for product, variant, and user.
 - Order lifecycle: `pending -> confirmed -> fulfilled`, with `cancelled` reachable from `pending` and `confirmed`.
-- Payment stays a separate axis and is deferred.
+- Payment is a separate axis, implemented in the payments phase; `payment_status` is not part of `OrderStatus`.
+- Success auto-confirms; retryable failure keeps the order `pending` and reserved; expiry cancels and releases.
+- Fulfillment requires `paid`; cancel is blocked while payment is `pending` or `paid`.
 - A cart binds to one catalog on first add and resets to `NULL` when empty; checkout revalidates every line against it.
 - Phase one is single-currency; currency is snapshotted from the catalog, never converted, and mixed carts are rejected.
 - Checkout takes no body and always starts from the current cart.
@@ -381,7 +412,7 @@ Race coverage (two sessions plus a barrier) is tracked in [`testing-waitlist.md`
 
 ## Deferred
 
-- Payment capture, refunds, webhooks, and `payment_status`.
+- Refunds and automatic payment reconciliation.
 - Tax, shipping, discounts, and multi-currency.
 - `Idempotency-Key` support for checkout.
 - Status history / audit trail and an outbox for order events.
@@ -397,4 +428,4 @@ Race coverage (two sessions plus a barrier) is tracked in [`testing-waitlist.md`
 - Cart: `Cart`, `CartItem`, and `CartRepository` for reading and clearing at checkout.
 - Catalog: `Product`/`ProductVariant` for snapshots and active-status validation.
 - Inventory: `InventoryRepository` for `reserve`, `release`, and `consume`; `Order.items` supplies line quantities.
-- Transactions: not required in phase one; payment moves `payment_status`, not `OrderStatus`.
+- Payments (optional): `PaymentProvider`, `PaymentService`, the signed webhook, and `payment_status`; see [`payments-overview.md`](payments-overview.md). Payment moves `payment_status`, not `OrderStatus`.

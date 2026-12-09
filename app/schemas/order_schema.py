@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, computed_field
 
-from app.models.order_model import OrderStatus
+from app.models.order_model import OrderPaymentStatus, OrderStatus
 
 
 class OrderItemResponse(BaseModel):
@@ -32,6 +32,8 @@ class OrderResponse(BaseModel):
     created_at: datetime
     cancelled_at: datetime | None
     items: list[OrderItemResponse]
+    payment_status: OrderPaymentStatus
+    paid_at: datetime | None
     model_config = {"from_attributes": True}
 
     @computed_field

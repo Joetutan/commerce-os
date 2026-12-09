@@ -4,7 +4,7 @@ from uuid import UUID
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.models.order_model import Order, OrderStatus
+from app.models.order_model import Order, OrderPaymentStatus, OrderStatus
 
 
 class OrderAdminRepository:
@@ -12,11 +12,17 @@ class OrderAdminRepository:
         self.db = db
 
     def get_orders(
-        self, status: OrderStatus | None, limit: int, offset: int
+        self,
+        status: OrderStatus | None,
+        payment_status: OrderPaymentStatus | None,
+        limit: int,
+        offset: int,
     ) -> tuple[list[Order], int]:
         criteria = []
         if status is not None:
             criteria.append(Order.status == status)
+        if payment_status is not None:
+            criteria.append(Order.payment_status == payment_status)
 
         statement = (
             select(Order)

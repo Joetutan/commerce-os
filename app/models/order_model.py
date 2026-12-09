@@ -20,6 +20,14 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.configs.db_connection import Base
 
 
+class OrderPaymentStatus(StrEnum):
+    UNPAID = "unpaid"
+    PENDING = "pending"
+    PAID = "paid"
+    FAILED = "failed"
+    REFUNDED = "refunded"
+
+
 class OrderStatus(StrEnum):
     PENDING = "pending"
     CONFIRMED = "confirmed"
@@ -82,6 +90,24 @@ class Order(Base):
         order_by="OrderItem.created_at",
         cascade="all, delete-orphan",
         lazy="selectin",
+    )
+
+    payment_status: Mapped[OrderPaymentStatus] = mapped_column(
+        Enum(
+            OrderPaymentStatus,
+            name="ck_orders_payment_status",
+            native_enum=False,
+            create_constraint=True,
+            values_callable=lambda enum_cls: [m.value for m in enum_cls],
+            length=20,
+        ),
+        nullable=False,
+        default=OrderPaymentStatus.UNPAID,
+        server_default=OrderPaymentStatus.UNPAID.value,
+    )
+
+    paid_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
 

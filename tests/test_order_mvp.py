@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 from app.configs.auth_security import security
 from app.models.cart_model import Cart, CartItem
 from app.models.catalog_model import Catalog, Product, ProductStatus, ProductVariant
-from app.models.order_model import Order, OrderStatus
+from app.models.order_model import Order, OrderPaymentStatus, OrderStatus
+from app.models.payment_model import Payment, PaymentStatus
 from app.models.user_model import User
 
 ORDERS_URL = "/api/v1/orders"
@@ -398,6 +399,69 @@ def test_cancel_non_pending_order_returns_409(
 
     db_session.expire_all()
     assert db_session.get(Order, UUID(order["id"])).status == OrderStatus.FULFILLED
+
+
+def test_cancel_while_payment_pending_returns_409(
+    client, headers, catalog, db_session
+) -> None:
+    order = _checkout_order(client, headers, catalog["tee"].id)
+    stored = db_session.get(Order, UUID(order["id"]))
+    stored.payment_status = OrderPaymentStatus.PENDING
+    db_session.commit()
+
+    response = _cancel(client, headers, order["id"])
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Payment in progress"
+
+    db_session.expire_all()
+    stored = db_session.get(Order, UUID(order["id"]))
+    assert stored.status == OrderStatus.PENDING
+
+
+def test_cancel_paid_order_returns_409(client, headers, catalog, db_session) -> None:
+    order = _checkout_order(client, headers, catalog["tee"].id)
+    stored = db_session.get(Order, UUID(order["id"]))
+    stored.payment_status = OrderPaymentStatus.PAID
+    db_session.commit()
+
+    response = _cancel(client, headers, order["id"])
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Refund required"
+
+    db_session.expire_all()
+    stored = db_session.get(Order, UUID(order["id"]))
+    assert stored.status == OrderStatus.PENDING
+
+
+def test_cancel_unpaid_order_expires_open_session(
+    client, headers, catalog, db_session
+) -> None:
+    order = _checkout_order(client, headers, catalog["tee"].id)
+    stored = db_session.get(Order, UUID(order["id"]))
+
+    payment = Payment(
+        order_id=stored.id,
+        provider="fake",
+        provider_session_id="cs_cancel_me",
+        amount=stored.total,
+        currency=stored.currency,
+        status=PaymentStatus.REQUIRES_PAYMENT,
+        checkout_url="https://fake.local/checkout/cancel-me",
+    )
+    db_session.add(payment)
+    # A failed attempt whose provider session is still open is the case the
+    # cancel path must close before releasing stock.
+    stored.payment_status = OrderPaymentStatus.FAILED
+    db_session.commit()
+
+    response = _cancel(client, headers, order["id"])
+
+    assert response.status_code == 200
+    db_session.expire_all()
+    assert db_session.get(Order, stored.id).status == OrderStatus.CANCELLED
+    assert db_session.get(Payment, payment.id).status == PaymentStatus.EXPIRED
 
 
 def test_cancel_twice_returns_409(client, headers, catalog) -> None:
