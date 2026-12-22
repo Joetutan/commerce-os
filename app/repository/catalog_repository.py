@@ -1,27 +1,35 @@
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.models.catalog_model import Product, ProductStatus, ProductVariant
+from app.models.catalog_model import (
+    Product,
+    ProductStatus,
+    ProductVariant,
+)
 
 
 class CatalogRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def get_active_products(self, limit: int, offset: int) -> tuple[list[Product], int]:
-        active_filter = Product.status == ProductStatus.ACTIVE
+    def get_active_products(
+        self,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[Product], int]:
+
+        criteria = [Product.status == ProductStatus.ACTIVE]
+
         statement = (
             select(Product)
-            .where(active_filter)
+            .where(*criteria)
             .order_by(Product.name, Product.id)
             .limit(limit)
             .offset(offset)
         )
         items = list(self.db.scalars(statement).all())
         total = (
-            self.db.scalar(
-                select(func.count()).select_from(Product).where(active_filter)
-            )
+            self.db.scalar(select(func.count()).select_from(Product).where(*criteria))
             or 0
         )
         return items, total

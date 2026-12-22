@@ -109,14 +109,14 @@ A catalog owns exactly one currency; every product inherits it. Create one per c
 
 ### Products
 
-| Slug | Catalog | Name | Description | Final status |
-| --- | --- | --- | --- | --- |
-| `classic-tee` | `us-store` | Classic Tee | Soft cotton crew neck | `active` |
-| `everyday-hoodie` | `us-store` | Everyday Hoodie | Fleece pullover hoodie | `draft` |
-| `vintage-cap` | `us-store` | Vintage Cap | Washed cotton cap | `active` |
-| `winter-scarf` | `eu-store` | Winter Scarf | Wool blend scarf | `archived` |
-| `sample-mug` | `us-store` | Sample Mug | 350 ml ceramic mug | `active` |
-| `trail-sneaker` | `eu-store` | Trail Sneaker | Lightweight trail sneaker | `active` |
+| Slug | Catalog | Name | Brand | Description | Final status |
+| --- | --- | --- | --- | --- | --- |
+| `classic-tee` | `us-store` | Classic Tee | Acme | Soft cotton crew neck | `active` |
+| `everyday-hoodie` | `us-store` | Everyday Hoodie | Northwind | Fleece pullover hoodie | `draft` |
+| `vintage-cap` | `us-store` | Vintage Cap | Acme | Washed cotton cap | `active` |
+| `winter-scarf` | `eu-store` | Winter Scarf | Northwind | Wool blend scarf | `archived` |
+| `sample-mug` | `us-store` | Sample Mug | Acme | 350 ml ceramic mug | `active` |
+| `trail-sneaker` | `eu-store` | Trail Sneaker | Northwind | Lightweight trail sneaker | `active` |
 
 `sample-mug` intentionally starts with no variants, so publishing it first returns `409`, then a variant is added and it is published.
 
@@ -155,13 +155,13 @@ catalog() {
 }
 
 product() {
-  # $1 catalog id, $2 slug, $3 name, $4 description
+  # $1 catalog id, $2 slug, $3 name, $4 brand, $5 description
   curl -sS -X POST "$BASE/api/v1/admin/catalog/products" \
     -H "Authorization: Bearer $ADMIN_TOKEN" \
     -H 'Content-Type: application/json' \
     -d "$(jq -n --arg cid "$1" --arg slug "$2" --arg name "$3" \
-      --arg description "$4" \
-      '{catalog_id: $cid, slug: $slug, name: $name, description: $description}')" \
+      --arg brand "$4" --arg description "$5" \
+      '{catalog_id: $cid, slug: $slug, name: $name, brand: $brand, description: $description}')" \
     | jq -r .id
 }
 
@@ -179,12 +179,12 @@ variant() {
 USD_CATALOG=$(catalog '{"slug":"us-store","name":"US Store","currency":"USD"}')
 EUR_CATALOG=$(catalog '{"slug":"eu-store","name":"EU Store","currency":"EUR"}')
 
-TEE=$(product "$USD_CATALOG" classic-tee "Classic Tee" "Soft cotton crew neck")
-HOODIE=$(product "$USD_CATALOG" everyday-hoodie "Everyday Hoodie" "Fleece pullover hoodie")
-CAP=$(product "$USD_CATALOG" vintage-cap "Vintage Cap" "Washed cotton cap")
-MUG=$(product "$USD_CATALOG" sample-mug "Sample Mug" "350 ml ceramic mug")
-SCARF=$(product "$EUR_CATALOG" winter-scarf "Winter Scarf" "Wool blend scarf")
-SNEAKER=$(product "$EUR_CATALOG" trail-sneaker "Trail Sneaker" "Lightweight trail sneaker")
+TEE=$(product "$USD_CATALOG" classic-tee "Classic Tee" "Acme" "Soft cotton crew neck")
+HOODIE=$(product "$USD_CATALOG" everyday-hoodie "Everyday Hoodie" "Northwind" "Fleece pullover hoodie")
+CAP=$(product "$USD_CATALOG" vintage-cap "Vintage Cap" "Acme" "Washed cotton cap")
+MUG=$(product "$USD_CATALOG" sample-mug "Sample Mug" "Acme" "350 ml ceramic mug")
+SCARF=$(product "$EUR_CATALOG" winter-scarf "Winter Scarf" "Northwind" "Wool blend scarf")
+SNEAKER=$(product "$EUR_CATALOG" trail-sneaker "Trail Sneaker" "Northwind" "Lightweight trail sneaker")
 ```
 
 ### Add variants
@@ -694,6 +694,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
 | Case | Command | Expected |
 | --- | --- | --- |
 | Duplicate product slug | create `classic-tee` again | `409` |
+| Missing brand | create a product without `brand` | `422` |
 | Duplicate SKU | add `TEE-BLK-S` to `vintage-cap` | `409` |
 | Publish with no variants | create a product, publish immediately | `409` |
 | Invalid status filter | `?status=foo` | `422` |
@@ -711,7 +712,7 @@ curl -sS -X POST "$BASE/api/v1/admin/catalog/products" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'Content-Type: application/json' \
   -d "$(jq -n --arg cid "$USD_CATALOG" \
-    '{catalog_id: $cid, slug: "classic-tee", name: "Duplicate"}')"
+    '{catalog_id: $cid, slug: "classic-tee", name: "Duplicate", brand: "Acme"}')"
 
 curl -sS -X POST "$BASE/api/v1/admin/catalog/products/$CAP/variants" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \

@@ -26,6 +26,13 @@ class ProductStatus(StrEnum):
     ARCHIVED = "archived"
 
 
+class ProductSort(StrEnum):
+    NAME = "name"
+    NEWEST = "newest"
+    PRICE_ASC = "price_asc"
+    PRICE_DESC = "price_desc"
+
+
 class Catalog(Base):
     """A selling context with exactly one pricing currency.
 
@@ -76,6 +83,7 @@ class Product(Base):
         String(255), unique=True, index=True, nullable=False
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
+    brand: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     status: Mapped[ProductStatus] = mapped_column(
         Enum(

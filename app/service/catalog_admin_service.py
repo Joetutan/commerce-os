@@ -74,6 +74,7 @@ class CatalogAdminService:
                 catalog_id=data.catalog_id,
                 slug=data.slug,
                 name=data.name,
+                brand=data.brand,
                 description=data.description,
             )
             self.repository.commit()

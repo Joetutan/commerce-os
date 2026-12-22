@@ -4,7 +4,7 @@ Status of the Catalog domain. Public reads and admin writes are in place; the re
 
 ## Current state
 
-- Models: `Catalog`, `Product`, `ProductVariant`, `ProductStatus` (draft / active / archived).
+- Models: `Catalog`, `Product`, `ProductVariant`, `ProductStatus` (draft / active / archived). `Product.brand` is a required `String(255)` column; every product carries one.
 - A catalog owns exactly one ISO 4217 `currency`; products belong to a catalog and variants inherit its currency. Variants do not store a currency.
 - Public routes: list active products, get an active product by slug, get a variant by SKU. Inactive rows return `404`.
 - Admin routes live under `/api/v1/admin/catalog` with router-level `Depends(require_admin)`.
@@ -23,10 +23,10 @@ Status of the Catalog domain. Public reads and admin writes are in place; the re
 
 ### Products
 
-- [x] `POST /products` - create a draft product under an existing `catalog_id`. `201`; unknown catalog returns `404`.
+- [x] `POST /products` - create a draft product under an existing `catalog_id`. Requires `brand` (trimmed, 1–255 characters); missing or blank values return `422`. `201`; unknown catalog returns `404`.
 - [x] `GET /products` - list products in any status with `limit`/`offset` and optional repeated `status` filters.
 - [x] `GET /products/{product_id}` - fetch a product by id in any status, including variants.
-- [x] `PATCH /products/{product_id}` - partial update of `slug`, `name`, and `description`.
+- [x] `PATCH /products/{product_id}` - partial update of `slug`, `name`, `brand`, and `description`. Explicit `brand: null` returns `422`.
 - [x] `PATCH /products/{product_id}/publish` - requires at least one variant; returns `409` otherwise.
 - [x] `PATCH /products/{product_id}/archive` - move a product to `archived`.
 - [x] `DELETE /products/{product_id}` - `204`; cascades variants.
@@ -54,7 +54,7 @@ Status of the Catalog domain. Public reads and admin writes are in place; the re
 
 - [ ] Add product context to `VariantResponse` (`product_id`, `product_name`, `product_slug`) if Cart needs it to render a line.
 - [ ] Decide whether the public `ProductResponse` should keep `status`, since it is always `"active"`.
-- [ ] Optional: filter the public product list by catalog currency or price range.
+- [ ] Search, filters, and sorting for the public product list; planned in [`catalog-search-todo.md`](catalog-search-todo.md).
 
 ## Known gaps
 

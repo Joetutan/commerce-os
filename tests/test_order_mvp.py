@@ -58,6 +58,7 @@ def _make_catalog(db_session: Session) -> dict:
         catalog_id=catalog.id,
         slug="classic-tee",
         name="Classic Tee",
+        brand="Acme",
         status=ProductStatus.ACTIVE,
     )
     product.variants.extend(
@@ -224,6 +225,7 @@ def _make_eur_variant(db_session) -> ProductVariant:
         catalog_id=catalog.id,
         slug="classic-cap-eu",
         name="Classic Cap (EU)",
+        brand="Acme",
         status=ProductStatus.ACTIVE,
     )
     product.variants.append(

@@ -43,6 +43,7 @@ def _create_product(
     *,
     slug: str,
     name: str | None = None,
+    brand: str = "Acme",
     status: ProductStatus = ProductStatus.ACTIVE,
     sku: str | None = None,
     price: Decimal = Decimal("9.99"),
@@ -54,6 +55,7 @@ def _create_product(
         catalog_id=catalog.id,
         slug=slug,
         name=name or slug.replace("-", " ").title(),
+        brand=brand,
         status=status,
     )
     product.variants.append(
@@ -78,6 +80,7 @@ def test_list_products_returns_only_active(client, db_session) -> None:
     assert response.status_code == 200
     body = response.json()
     assert [item["slug"] for item in body["items"]] == ["active-product"]
+    assert body["items"][0]["brand"] == "Acme"
     assert body["total"] == 1
     assert body["limit"] == 20
     assert body["offset"] == 0
@@ -126,6 +129,7 @@ def test_get_product_returns_active_product(client, db_session) -> None:
         "catalog_id": str(product.catalog_id),
         "slug": "classic-tshirt",
         "name": "Classic T-Shirt",
+        "brand": "Acme",
         "description": None,
         "status": "active",
         "variants": [
@@ -211,7 +215,10 @@ def test_get_variant_unknown_sku_returns_404(client) -> None:
 
 def test_product_create_normalizes_slug() -> None:
     product = ProductCreate(
-        catalog_id=uuid4(), slug="  Classic-TShirt  ", name="Classic T-Shirt"
+        catalog_id=uuid4(),
+        slug="  Classic-TShirt  ",
+        name="Classic T-Shirt",
+        brand="Acme",
     )
 
     assert product.slug == "classic-tshirt"
@@ -219,10 +226,49 @@ def test_product_create_normalizes_slug() -> None:
 
 def test_product_create_allows_empty_variants() -> None:
     product = ProductCreate(
-        catalog_id=uuid4(), slug="classic-tshirt", name="Classic T-Shirt"
+        catalog_id=uuid4(),
+        slug="classic-tshirt",
+        name="Classic T-Shirt",
+        brand="Acme",
     )
 
     assert product.slug == "classic-tshirt"
+
+
+def test_product_create_requires_brand() -> None:
+    with pytest.raises(ValidationError):
+        ProductCreate(catalog_id=uuid4(), slug="classic-tshirt", name="Classic T-Shirt")
+
+
+def test_product_create_rejects_blank_brand() -> None:
+    with pytest.raises(ValidationError):
+        ProductCreate(
+            catalog_id=uuid4(),
+            slug="classic-tshirt",
+            name="Classic T-Shirt",
+            brand="   ",
+        )
+
+
+def test_product_create_rejects_overlong_brand() -> None:
+    with pytest.raises(ValidationError):
+        ProductCreate(
+            catalog_id=uuid4(),
+            slug="classic-tshirt",
+            name="Classic T-Shirt",
+            brand="x" * 256,
+        )
+
+
+def test_product_create_trims_brand() -> None:
+    product = ProductCreate(
+        catalog_id=uuid4(),
+        slug="classic-tshirt",
+        name="Classic T-Shirt",
+        brand="  Acme  ",
+    )
+
+    assert product.brand == "Acme"
 
 
 def test_variant_create_rejects_negative_price() -> None:
@@ -246,7 +292,9 @@ def test_variant_create_rejects_a_currency_field() -> None:
 
 def test_negative_price_violates_db_constraint(db_session) -> None:
     catalog = _make_catalog(db_session)
-    product = Product(catalog_id=catalog.id, slug="bad-price", name="Bad Price")
+    product = Product(
+        catalog_id=catalog.id, slug="bad-price", name="Bad Price", brand="Acme"
+    )
     db_session.add(product)
     db_session.flush()
 

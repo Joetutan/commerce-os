@@ -2,7 +2,7 @@
 
 ## Current suite
 
-Eleven suites (191 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
+Eleven suites (199 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
 
 ### Auth (`tests/test_auth_mvp.py`, 10 tests)
 
@@ -19,7 +19,7 @@ Eleven suites (191 tests) run against a real Postgres database, from HTTP entry 
 | `test_me_rejects_expired_token` | `401` for an expired JWT |
 | `test_duplicate_email_violates_db_constraint` | The database unique constraint rejects duplicates |
 
-### Catalog (`tests/test_catalog_mvp.py`, 16 tests)
+### Catalog (`tests/test_catalog_mvp.py`, 20 tests)
 
 | Test | What it verifies |
 | --- | --- |
@@ -34,11 +34,15 @@ Eleven suites (191 tests) run against a real Postgres database, from HTTP entry 
 | `test_get_variant_unknown_sku_returns_404` | Unknown SKU returns `404` |
 | `test_product_create_normalizes_slug` | `ProductCreate` trims and lowercases the slug |
 | `test_product_create_allows_empty_variants` | `ProductCreate` does not require variants; they are added separately |
+| `test_product_create_requires_brand` | `ProductCreate` rejects a missing `brand` |
+| `test_product_create_rejects_blank_brand` | Whitespace-only `brand` is trimmed to empty and rejected |
+| `test_product_create_rejects_overlong_brand` | `brand` longer than 255 characters is rejected |
+| `test_product_create_trims_brand` | `ProductCreate` trims surrounding whitespace from `brand` |
 | `test_variant_create_rejects_negative_price` | Negative prices fail schema validation |
 | `test_variant_create_rejects_a_currency_field` | Variants cannot set `currency`; it comes from the catalog |
 | `test_negative_price_violates_db_constraint` | The database check constraint rejects negative prices |
 
-### Catalog admin (`tests/test_catalog_admin.py`, 10 tests)
+### Catalog admin (`tests/test_catalog_admin.py`, 14 tests)
 
 | Test | What it verifies |
 | --- | --- |
@@ -48,6 +52,10 @@ Eleven suites (191 tests) run against a real Postgres database, from HTTP entry 
 | `test_create_product_requires_an_existing_catalog` | Unknown `catalog_id` returns `404` |
 | `test_create_list_and_get_product` | Create returns `201` as a draft with no variants; admin list and detail work; drafts stay out of the public catalog |
 | `test_update_product` | `PATCH` updates only the supplied fields and leaves the slug alone |
+| `test_create_product_requires_brand` | Create without `brand` returns `422` |
+| `test_create_product_rejects_blank_brand` | Whitespace-only `brand` returns `422` |
+| `test_update_product_brand` | `PATCH` updates `brand` and preserves other fields |
+| `test_update_product_rejects_null_brand` | Explicit `brand: null` on update returns `422` |
 | `test_add_variant_and_publish` | Add variant returns `201` with the catalog currency; publishing returns `active` and the product appears publicly |
 | `test_variant_rejects_a_currency_override` | Sending `currency` on a variant returns `422` |
 | `test_update_and_delete_variant` | Variant `PATCH` updates price; `DELETE` returns `204` |
@@ -320,10 +328,10 @@ uv run pytest -q
 Expected:
 
 ```
-........................................................................ [ 37%]
-........................................................................ [ 75%]
-...............................................                          [100%]
-191 passed
+........................................................................ [ 36%]
+........................................................................ [ 72%]
+.......................................................                  [100%]
+199 passed
 ```
 
 ## How the test database works
