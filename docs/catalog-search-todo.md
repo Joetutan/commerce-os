@@ -316,15 +316,18 @@ Detailed breakdown in [`catalog-search-phase5-todo.md`](catalog-search-phase5-to
 
 ### Phase 6: availability filter
 
-- [ ] Add the `available` query param (`bool`) to the route and thread it
+Detailed breakdown in [`catalog-search-phase6-todo.md`](catalog-search-phase6-todo.md)
+(minor phases 6.1–6.3, with code, tests, and acceptance per step).
+
+- [x] Add the `available` query param (`bool`) to the route and thread it
       through the service and repository.
-- [ ] Add the sellable-variant `EXISTS` (left join `inventory`, untracked counts
+- [x] Add the sellable-variant `EXISTS` (left join `inventory`, untracked counts
       as sellable).
-- [ ] `available=true` requires the `EXISTS`; `available=false` negates it.
-- [ ] Tests: `true` includes an untracked variant; `true` includes an in-stock
+- [x] `available=true` requires the `EXISTS`; `available=false` negates it.
+- [x] Tests: `true` includes an untracked variant; `true` includes an in-stock
       tracked variant; `true` excludes a fully reserved variant; `false` returns
       only the sold-out product; a variant-less product is unavailable; `total`
-      reflects the filter.
+      reflects the filter; invalid `available` returns `422`.
 
 ### Phase 7: sorting
 

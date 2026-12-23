@@ -3,13 +3,14 @@ from uuid import UUID
 
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session, selectinload
-from sqlalchemy.sql.selectable import ScalarSelect
+from sqlalchemy.sql.selectable import Exists, ScalarSelect
 
 from app.models.catalog_model import (
     Product,
     ProductStatus,
     ProductVariant,
 )
+from app.models.inventory_model import Inventory
 
 
 class CatalogRepository:
@@ -25,6 +26,7 @@ class CatalogRepository:
         brand: str | None = None,
         min_price: Decimal | None = None,
         max_price: Decimal | None = None,
+        available: bool | None = None,
     ) -> tuple[list[Product], int]:
 
         criteria = [Product.status == ProductStatus.ACTIVE]
@@ -57,11 +59,14 @@ class CatalogRepository:
 
         if min_price is not None or max_price is not None:
             lowest_price = self._min_price_subquery()
-
             if min_price is not None:
                 criteria.append(lowest_price >= min_price)
             if max_price is not None:
                 criteria.append(lowest_price <= max_price)
+
+        if available is not None:
+            sellable_variant = self._available_variant_exists()
+            criteria.append(sellable_variant if available else ~sellable_variant)
 
         statement = (
             select(Product)
@@ -101,4 +106,17 @@ class CatalogRepository:
             .where(ProductVariant.product_id == Product.id)
             .correlate(Product)
             .scalar_subquery()
+        )
+
+    def _available_variant_exists(self) -> Exists:
+        return exists(
+            select(ProductVariant.id)
+            .outerjoin(Inventory, Inventory.variant_id == ProductVariant.id)
+            .where(
+                ProductVariant.product_id == Product.id,
+                or_(
+                    Inventory.variant_id.is_(None),
+                    Inventory.on_hand - Inventory.reserved > 0,
+                ),
+            )
         )

@@ -71,6 +71,7 @@ from decimal import Decimal
 
 # ...
 
+
 @router.get("/products", response_model=PaginatedProducts)
 def list_products(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
@@ -314,9 +315,7 @@ def test_list_products_filters_by_price_range(client, db_session) -> None:
     assert body["total"] == 2
 
 
-def test_list_products_price_filter_uses_cheapest_variant(
-    client, db_session
-) -> None:
+def test_list_products_price_filter_uses_cheapest_variant(client, db_session) -> None:
     multi = _create_product(
         db_session,
         slug="multi",
@@ -411,9 +410,7 @@ def test_list_products_min_price_above_max_price_returns_empty_page(
 def test_list_products_price_filter_applies_to_total(client, db_session) -> None:
     _create_product(db_session, slug="alpha", name="Alpha", price=Decimal("5.00"))
     _create_product(db_session, slug="bravo", name="Bravo", price=Decimal("10.00"))
-    _create_product(
-        db_session, slug="charlie", name="Charlie", price=Decimal("20.00")
-    )
+    _create_product(db_session, slug="charlie", name="Charlie", price=Decimal("20.00"))
     _create_product(db_session, slug="delta", name="Delta", price=Decimal("30.00"))
 
     response = client.get(

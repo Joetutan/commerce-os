@@ -24,6 +24,7 @@ class CatalogService:
         brand: str | None = None,
         min_price: Decimal | None = None,
         max_price: Decimal | None = None,
+        available: bool | None = None,
     ) -> PaginatedProducts:
 
         if key_word is not None:
@@ -40,6 +41,7 @@ class CatalogService:
             brand=brand,
             min_price=min_price,
             max_price=max_price,
+            available=available,
         )
         products = [ProductResponse.model_validate(item) for item in items]
         return PaginatedProducts(

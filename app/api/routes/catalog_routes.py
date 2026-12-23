@@ -30,6 +30,7 @@ def list_products(
     brand: Annotated[str | None, Query(max_length=255)] = None,
     min_price: Annotated[Decimal | None, Query(ge=0)] = None,
     max_price: Annotated[Decimal | None, Query(ge=0)] = None,
+    available: Annotated[bool | None, Query()] = None,
     service: Annotated[CatalogService, Depends(get_catalog_service)] = ...,
 ) -> PaginatedProducts:
     return service.list_products(
@@ -40,6 +41,7 @@ def list_products(
         brand=brand,
         min_price=min_price,
         max_price=max_price,
+        available=available,
     )
 
 

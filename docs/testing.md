@@ -2,7 +2,7 @@
 
 ## Current suite
 
-Eleven suites (234 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
+Eleven suites (241 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
 
 ### Auth (`tests/test_auth_mvp.py`, 10 tests)
 
@@ -19,7 +19,7 @@ Eleven suites (234 tests) run against a real Postgres database, from HTTP entry 
 | `test_me_rejects_expired_token` | `401` for an expired JWT |
 | `test_duplicate_email_violates_db_constraint` | The database unique constraint rejects duplicates |
 
-### Catalog (`tests/test_catalog_mvp.py`, 55 tests)
+### Catalog (`tests/test_catalog_mvp.py`, 62 tests)
 
 | Test | What it verifies |
 | --- | --- |
@@ -61,6 +61,13 @@ Eleven suites (234 tests) run against a real Postgres database, from HTTP entry 
 | `test_list_products_price_filter_applies_to_total` | `total` reflects the price filter even when `limit` truncates the page |
 | `test_list_products_rejects_negative_min_price` | Negative `min_price` returns `422` |
 | `test_list_products_rejects_negative_max_price` | Negative `max_price` returns `422` |
+| `test_list_products_available_true_includes_untracked_variant` | `available=true` includes an untracked variant |
+| `test_list_products_available_true_includes_in_stock_variant` | `available=true` includes a tracked variant with positive sellable stock |
+| `test_list_products_available_true_excludes_fully_reserved_variant` | `available=true` excludes a fully reserved tracked variant |
+| `test_list_products_available_false_returns_only_sold_out_products` | `available=false` returns only sold-out products, excluding untracked and in-stock variants |
+| `test_list_products_available_false_includes_variantless_products` | Variant-less products are unavailable: excluded by `true`, included by `false` |
+| `test_list_products_available_filter_applies_to_total` | `total` reflects the availability filter even when `limit` truncates the page |
+| `test_list_products_rejects_invalid_available` | Non-boolean `available` returns `422` |
 | `test_get_product_returns_active_product` | Detail by slug returns the product and its variants |
 | `test_get_product_hides_inactive_products` | Draft and archived slugs return `404` (parametrized) |
 | `test_get_product_unknown_slug_returns_404` | Unknown slug returns `404` |
@@ -363,11 +370,11 @@ uv run pytest -q
 Expected:
 
 ```
-........................................................................ [ 30%]
-........................................................................ [ 61%]
-........................................................................ [ 92%]
-..................                                                       [100%]
-234 passed
+........................................................................ [ 29%]
+........................................................................ [ 59%]
+........................................................................ [ 89%]
+.........................                                                [100%]
+241 passed
 ```
 
 ## How the test database works

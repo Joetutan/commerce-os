@@ -56,6 +56,10 @@ Status of the Catalog domain. Public reads and admin writes are in place; the re
 - [ ] Decide whether the public `ProductResponse` should keep `status`, since it is always `"active"`.
 - [ ] Search, filters, and sorting for the public product list; planned in [`catalog-search-todo.md`](catalog-search-todo.md).
 
+## Future changes
+
+- [ ] Change product creation to add a default variant on create (`POST /products`) and add a constraint that every product must have at least one variant. Once enforced, catalog search no longer needs "does a variant exist?" edge cases for price and availability behavior.
+
 ## Known gaps
 
 - [ ] No inventory linkage; stock and reservations belong to the Inventory domain.

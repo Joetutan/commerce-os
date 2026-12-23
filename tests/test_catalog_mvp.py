@@ -14,6 +14,7 @@ from app.models.catalog_model import (
     ProductStatus,
     ProductVariant,
 )
+from app.models.inventory_model import Inventory
 from app.schemas.catalog_schema import ProductCreate, VariantCreate
 
 PRODUCTS_URL = "/api/v1/catalog/products"
@@ -72,6 +73,24 @@ def _create_product(
     db_session.add(product)
     db_session.commit()
     return product
+
+
+def _set_stock(
+    db_session: Session,
+    variant: ProductVariant,
+    *,
+    on_hand: int,
+    reserved: int = 0,
+) -> Inventory:
+    """Create the inventory row for `variant` and return it."""
+    inventory = Inventory(
+        variant_id=variant.id,
+        on_hand=on_hand,
+        reserved=reserved,
+    )
+    db_session.add(inventory)
+    db_session.commit()
+    return inventory
 
 
 def test_list_products_returns_only_active(client, db_session) -> None:
@@ -908,5 +927,115 @@ def test_list_products_rejects_negative_min_price(client) -> None:
 
 def test_list_products_rejects_negative_max_price(client) -> None:
     response = client.get(PRODUCTS_URL, params={"max_price": "-1"})
+
+    assert response.status_code == 422
+
+
+def test_list_products_available_true_includes_untracked_variant(
+    client, db_session
+) -> None:
+    _create_product(db_session, slug="untracked", name="Untracked")
+
+    response = client.get(PRODUCTS_URL, params={"available": "true"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["untracked"]
+    assert body["total"] == 1
+
+
+def test_list_products_available_true_includes_in_stock_variant(
+    client, db_session
+) -> None:
+    tracked = _create_product(db_session, slug="tracked", name="Tracked")
+    _set_stock(db_session, tracked.variants[0], on_hand=5, reserved=2)
+
+    response = client.get(PRODUCTS_URL, params={"available": "true"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["tracked"]
+    assert body["total"] == 1
+
+
+def test_list_products_available_true_excludes_fully_reserved_variant(
+    client, db_session
+) -> None:
+    sold_out = _create_product(db_session, slug="sold-out", name="Sold Out")
+    _set_stock(db_session, sold_out.variants[0], on_hand=3, reserved=3)
+
+    response = client.get(PRODUCTS_URL, params={"available": "true"})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "items": [],
+        "total": 0,
+        "limit": 20,
+        "offset": 0,
+    }
+
+
+def test_list_products_available_false_returns_only_sold_out_products(
+    client, db_session
+) -> None:
+    _create_product(db_session, slug="untracked", name="Untracked")
+    tracked = _create_product(db_session, slug="tracked", name="Tracked")
+    _set_stock(db_session, tracked.variants[0], on_hand=5, reserved=2)
+    sold_out = _create_product(db_session, slug="sold-out", name="Sold Out")
+    _set_stock(db_session, sold_out.variants[0], on_hand=3, reserved=3)
+
+    response = client.get(PRODUCTS_URL, params={"available": "false"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["sold-out"]
+    assert body["total"] == 1
+
+
+def test_list_products_available_false_includes_variantless_products(
+    client, db_session
+) -> None:
+    _create_product(
+        db_session,
+        slug="variantless",
+        name="Variantless",
+        with_variant=False,
+    )
+    _create_product(db_session, slug="untracked", name="Untracked")
+
+    available = client.get(PRODUCTS_URL, params={"available": "true"})
+
+    assert available.status_code == 200
+    assert [item["slug"] for item in available.json()["items"]] == ["untracked"]
+    assert available.json()["total"] == 1
+
+    unavailable = client.get(PRODUCTS_URL, params={"available": "false"})
+
+    assert unavailable.status_code == 200
+    assert [item["slug"] for item in unavailable.json()["items"]] == ["variantless"]
+    assert unavailable.json()["total"] == 1
+
+
+def test_list_products_available_filter_applies_to_total(client, db_session) -> None:
+    _create_product(db_session, slug="alpha", name="Alpha")
+    _create_product(db_session, slug="bravo", name="Bravo")
+    sold_out = _create_product(db_session, slug="charlie", name="Charlie")
+    _set_stock(db_session, sold_out.variants[0], on_hand=3, reserved=3)
+
+    response = client.get(
+        PRODUCTS_URL,
+        params={"available": "true", "limit": 1},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["alpha"]
+    assert body["total"] == 2
+    assert body["limit"] == 1
+    assert body["offset"] == 0
+
+
+def test_list_products_rejects_invalid_available(client) -> None:
+    response = client.get(PRODUCTS_URL, params={"available": "maybe"})
 
     assert response.status_code == 422
