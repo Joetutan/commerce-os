@@ -1,4 +1,5 @@
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
@@ -23,9 +24,10 @@ def get_catalog_service(db: Annotated[Session, Depends(get_db)]) -> CatalogServi
 def list_products(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
+    catalog_id: Annotated[UUID | None, Query()] = None,
     service: Annotated[CatalogService, Depends(get_catalog_service)] = ...,
 ) -> PaginatedProducts:
-    return service.list_products(limit=limit, offset=offset)
+    return service.list_products(limit=limit, offset=offset, catalog_id=catalog_id)
 
 
 @router.get("/product/{slug}", response_model=ProductResponse)

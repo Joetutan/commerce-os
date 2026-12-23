@@ -311,3 +311,91 @@ def test_negative_price_violates_db_constraint(db_session) -> None:
         db_session.commit()
 
     db_session.rollback()
+
+
+def test_list_products_filters_by_catalog(client, db_session) -> None:
+    us_catalog = _make_catalog(db_session, slug="us-store")
+    eu_catalog = _make_catalog(db_session, slug="eu-store")
+    _create_product(db_session, slug="us-tee", catalog=us_catalog)
+    _create_product(db_session, slug="eu-tee", catalog=eu_catalog)
+
+    response = client.get(PRODUCTS_URL, params={"catalog_id": str(us_catalog.id)})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["us-tee"]
+    assert body["total"] == 1
+
+
+def test_list_products_catalog_filter_applies_to_total(client, db_session) -> None:
+    us_catalog = _make_catalog(db_session, slug="us-store")
+    eu_catalog = _make_catalog(db_session, slug="eu-store")
+    for slug in ["us-alpha", "us-bravo"]:
+        _create_product(db_session, slug=slug, catalog=us_catalog)
+    _create_product(db_session, slug="eu-charlie", catalog=eu_catalog)
+
+    response = client.get(PRODUCTS_URL, params={"catalog_id": str(us_catalog.id)})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["us-alpha", "us-bravo"]
+    assert body["total"] == 2
+
+
+def test_list_products_catalog_filter_paginates(client, db_session) -> None:
+    catalog = _make_catalog(db_session, slug="us-store")
+    other_catalog = _make_catalog(db_session, slug="eu-store")
+    for slug in ["alpha", "bravo", "charlie"]:
+        _create_product(db_session, slug=slug, catalog=catalog)
+    _create_product(db_session, slug="delta", catalog=other_catalog)
+
+    response = client.get(
+        PRODUCTS_URL,
+        params={"catalog_id": str(catalog.id), "limit": 1, "offset": 1},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["bravo"]
+    assert body["total"] == 3
+    assert body["limit"] == 1
+    assert body["offset"] == 1
+
+
+def test_list_products_catalog_filter_keeps_inactive_hidden(client, db_session) -> None:
+    catalog = _make_catalog(db_session, slug="us-store")
+    _create_product(db_session, slug="active-tee", catalog=catalog)
+    _create_product(
+        db_session,
+        slug="draft-tee",
+        status=ProductStatus.DRAFT,
+        catalog=catalog,
+    )
+
+    response = client.get(PRODUCTS_URL, params={"catalog_id": str(catalog.id)})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["active-tee"]
+    assert body["total"] == 1
+
+
+def test_list_products_unknown_catalog_returns_empty_page(client, db_session) -> None:
+    catalog = _make_catalog(db_session, slug="us-store")
+    _create_product(db_session, slug="active-tee", catalog=catalog)
+
+    response = client.get(PRODUCTS_URL, params={"catalog_id": str(uuid4())})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "items": [],
+        "total": 0,
+        "limit": 20,
+        "offset": 0,
+    }
+
+
+def test_list_products_rejects_invalid_catalog_id(client) -> None:
+    response = client.get(PRODUCTS_URL, params={"catalog_id": "not-a-uuid"})
+
+    assert response.status_code == 422

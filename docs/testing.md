@@ -2,7 +2,7 @@
 
 ## Current suite
 
-Eleven suites (199 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
+Eleven suites (205 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
 
 ### Auth (`tests/test_auth_mvp.py`, 10 tests)
 
@@ -19,13 +19,19 @@ Eleven suites (199 tests) run against a real Postgres database, from HTTP entry 
 | `test_me_rejects_expired_token` | `401` for an expired JWT |
 | `test_duplicate_email_violates_db_constraint` | The database unique constraint rejects duplicates |
 
-### Catalog (`tests/test_catalog_mvp.py`, 20 tests)
+### Catalog (`tests/test_catalog_mvp.py`, 26 tests)
 
 | Test | What it verifies |
 | --- | --- |
 | `test_list_products_returns_only_active` | List excludes draft and archived products |
 | `test_list_products_paginates` | `limit`/`offset` slice results and echo in the envelope |
 | `test_list_products_returns_empty_page` | Empty catalog returns `200` with `items: []` and `total: 0` |
+| `test_list_products_filters_by_catalog` | `catalog_id` restricts the list to products in that catalog |
+| `test_list_products_catalog_filter_applies_to_total` | `total` reflects the catalog filter, excluding other catalogs |
+| `test_list_products_catalog_filter_paginates` | `limit`/`offset` page the catalog-filtered set |
+| `test_list_products_catalog_filter_keeps_inactive_hidden` | Catalog scoping still excludes draft and archived products |
+| `test_list_products_unknown_catalog_returns_empty_page` | Unknown `catalog_id` returns `200` with an empty page |
+| `test_list_products_rejects_invalid_catalog_id` | Non-UUID `catalog_id` returns `422` |
 | `test_get_product_returns_active_product` | Detail by slug returns the product and its variants |
 | `test_get_product_hides_inactive_products` | Draft and archived slugs return `404` (parametrized) |
 | `test_get_product_unknown_slug_returns_404` | Unknown slug returns `404` |
@@ -328,10 +334,10 @@ uv run pytest -q
 Expected:
 
 ```
-........................................................................ [ 36%]
-........................................................................ [ 72%]
-.......................................................                  [100%]
-199 passed
+........................................................................ [ 35%]
+........................................................................ [ 70%]
+.............................................................            [100%]
+205 passed
 ```
 
 ## How the test database works

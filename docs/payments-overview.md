@@ -268,7 +268,7 @@ Implemented and covered by tests:
 - an open provider session is expired on cancel;
 - fulfillment requires `paid`.
 
-Verification: `pytest` (199 passed), `ruff check`, `ruff format --check`, and
+Verification: `pytest` (205 passed), `ruff check`, `ruff format --check`, and
 `alembic check` are clean. Phase 5 documentation is complete; see
 [`payments-todo.md`](payments-todo.md) and the other domain docs.
 

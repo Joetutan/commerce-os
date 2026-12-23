@@ -42,8 +42,8 @@ After Phase 2:
 | Minor phase | Scope | State |
 | --- | --- | --- |
 | 2.1 | Route, service, and repository `catalog_id` wiring | Open |
-| 2.2 | Catalog scoping tests | Open |
-| 2.3 | Docs sync and full verification | Open |
+| 2.2 | Catalog scoping tests | Done |
+| 2.3 | Docs sync and full verification | Done |
 
 ---
 
@@ -144,15 +144,15 @@ from uuid import UUID
 
 Tasks:
 
-- [ ] Add the `catalog_id` query param (`UUID | None`) to `list_products`.
-- [ ] Thread it through `CatalogService.list_products` to
+- [x] Add the `catalog_id` query param (`UUID | None`) to `list_products`.
+- [x] Thread it through `CatalogService.list_products` to
       `CatalogRepository.get_active_products`.
-- [ ] Append `Product.catalog_id == catalog_id` to `criteria` only when
+- [x] Append `Product.catalog_id == catalog_id` to `criteria` only when
       `catalog_id is not None`.
-- [ ] Keep ordering, pagination, response shape, and `get_product`/`get_variant`
+- [x] Keep ordering, pagination, response shape, and `get_product`/`get_variant`
       unchanged.
-- [ ] Do not add a catalog existence check or a `404` path.
-- [ ] Do not add any other query parameter.
+- [x] Do not add a catalog existence check or a `404` path.
+- [x] Do not add any other query parameter.
 
 Done when: `GET /api/v1/catalog/products?catalog_id=<uuid>` filters the page and
 `total`; omitting the param leaves all existing tests passing unchanged.
@@ -265,12 +265,12 @@ def test_list_products_rejects_invalid_catalog_id(client) -> None:
 
 Tasks:
 
-- [ ] Add all 6 tests to `tests/test_catalog_mvp.py`.
-- [ ] Confirm the unknown-catalog test returns `200`, not `404`, even when a
+- [x] Add all 6 tests to `tests/test_catalog_mvp.py`.
+- [x] Confirm the unknown-catalog test returns `200`, not `404`, even when a
       product exists in another catalog.
-- [ ] Confirm the pagination test proves `total` is the filtered count, not the
+- [x] Confirm the pagination test proves `total` is the filtered count, not the
       unfiltered table count.
-- [ ] Keep existing tests untouched.
+- [x] Keep existing tests untouched.
 
 Done when: catalog suite collects **26** tests and the full suite is **205
 passed** (199 + 6).
@@ -279,14 +279,14 @@ passed** (199 + 6).
 
 Files:
 
-- [ ] `docs/testing.md`: set suite total to **205**, catalog heading to **26**
+- [x] `docs/testing.md`: set suite total to **205**, catalog heading to **26**
       tests with the 6 new rows, and update the expected pytest output to
       `205 passed`.
-- [ ] `docs/catalog-search-phase2-todo.md`: tick the checkboxes/status/roll-up
+- [x] `docs/catalog-search-phase2-todo.md`: tick the checkboxes/status/roll-up
       after the rest of the phase is done.
-- [ ] `docs/catalog-search-todo.md`: tick the Phase 2 checklist after the other
+- [x] `docs/catalog-search-todo.md`: tick the Phase 2 checklist after the other
       tasks are done.
-- [ ] Do not add manual `curl` examples yet; Phase 8 owns the full manual
+- [x] Do not add manual `curl` examples yet; Phase 8 owns the full manual
       walkthrough for catalog scoping and the other query params.
 
 Commands:
@@ -309,9 +309,9 @@ Done when:
 
 ## Roll-up checklist
 
-- [ ] 2.1 `catalog_id` param added end-to-end and applied to page + count
-- [ ] 2.2 6 catalog scoping tests added
-- [ ] 2.3 docs counts updated, Phase 2 checkboxes ticked, verification clean
+- [x] 2.1 `catalog_id` param added end-to-end and applied to page + count
+- [x] 2.2 6 catalog scoping tests added
+- [x] 2.3 docs counts updated, Phase 2 checkboxes ticked, verification clean
 
 ## Handoff to Phase 3
 

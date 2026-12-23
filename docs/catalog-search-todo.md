@@ -257,11 +257,11 @@ product response includes `brand`.
 Detailed breakdown in [`catalog-search-phase2-todo.md`](catalog-search-phase2-todo.md)
 (minor phases 2.1–2.3, with code, tests, and acceptance per step).
 
-- [ ] Add the `catalog_id` query param (`UUID`) to the route and thread it
+- [x] Add the `catalog_id` query param (`UUID`) to the route and thread it
       through the service and repository.
-- [ ] Filter `Product.catalog_id == catalog_id` when the param is present.
-- [ ] Apply the filter to both the page and the count.
-- [ ] Tests: only the requested catalog's products are returned; a second
+- [x] Filter `Product.catalog_id == catalog_id` when the param is present.
+- [x] Apply the filter to both the page and the count.
+- [x] Tests: only the requested catalog's products are returned; a second
       catalog's products are excluded; `total` reflects the filter; combining
       with `limit`/`offset` pages the filtered set; an unknown catalog id
       returns an empty page (see open question 2).

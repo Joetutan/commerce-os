@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from fastapi import HTTPException, status
 
 from app.repository.catalog_repository import CatalogRepository
@@ -12,8 +14,15 @@ class CatalogService:
     def __init__(self, repository: CatalogRepository) -> None:
         self.repository = repository
 
-    def list_products(self, limit: int, offset: int) -> PaginatedProducts:
-        items, total = self.repository.get_active_products(limit=limit, offset=offset)
+    def list_products(
+        self,
+        limit: int,
+        offset: int,
+        catalog_id: UUID | None = None,
+    ) -> PaginatedProducts:
+        items, total = self.repository.get_active_products(
+            limit=limit, offset=offset, catalog_id=catalog_id
+        )
         products = [ProductResponse.model_validate(item) for item in items]
         return PaginatedProducts(
             items=products,

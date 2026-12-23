@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -16,9 +18,13 @@ class CatalogRepository:
         self,
         limit: int,
         offset: int,
+        catalog_id: UUID | None = None,
     ) -> tuple[list[Product], int]:
 
         criteria = [Product.status == ProductStatus.ACTIVE]
+
+        if catalog_id is not None:
+            criteria.append(Product.catalog_id == catalog_id)
 
         statement = (
             select(Product)
