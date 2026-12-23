@@ -45,6 +45,7 @@ def _make_product(db_session: Session) -> Product:
         catalog_id=catalog.id,
         slug="classic-tee",
         name="Classic Tee",
+        brand="Acme",
         status=ProductStatus.ACTIVE,
     )
     db_session.add(product)

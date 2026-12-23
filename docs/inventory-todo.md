@@ -383,6 +383,8 @@ Deferred to phase 2. Phase one relies on the cart `409` as the availability sign
 - **Field on the existing variant response:** convenient, but changes every catalog response and its tests.
 - **Defer:** rely on the cart `409` for phase one.
 
+Note: `GET /api/v1/catalog/products?available=true|false` is a public product-list filter, not this public availability read. It keeps products with (or without) at least one sellable variant, counts untracked variants as sellable, and exposes no stock counts or per-variant availability.
+
 Recommendation for phase 2: a separate read, unauthenticated, active products only. It keeps the catalog schemas unchanged and gives the storefront a single cheap call.
 
 ## Business rules

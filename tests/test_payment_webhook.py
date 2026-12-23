@@ -88,6 +88,7 @@ def _make_tracked_order(
         catalog_id=catalog.id,
         slug=f"tee-{uuid4().hex[:8]}",
         name="Tee",
+        brand="Acme",
         status=ProductStatus.ACTIVE,
     )
     db_session.add(product)

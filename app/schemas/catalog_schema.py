@@ -74,12 +74,20 @@ class ProductCreate(BaseModel):
     catalog_id: UUID
     slug: str = Field(min_length=1, max_length=255)
     name: str = Field(min_length=1, max_length=255)
+    brand: str = Field(min_length=1, max_length=255)
     description: str | None = None
 
     @field_validator("slug")
     @classmethod
     def normalize_slug(cls, value: str) -> str:
         return _normalize_slug(value)
+
+    @field_validator("brand", mode="before")
+    @classmethod
+    def normalize_brand(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
 
 
 class VariantResponse(BaseModel):
@@ -110,6 +118,7 @@ class ProductResponse(BaseModel):
     catalog_id: UUID
     slug: str
     name: str
+    brand: str
     description: str | None
     status: ProductStatus
     variants: list[VariantResponse]
@@ -119,12 +128,27 @@ class ProductResponse(BaseModel):
 class ProductUpdate(BaseModel):
     slug: str | None = Field(default=None, min_length=1, max_length=255)
     name: str | None = Field(default=None, min_length=1, max_length=255)
+    brand: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None
 
     @field_validator("slug")
     @classmethod
     def normalize_slug(cls, value: str | None) -> str:
         return _normalize_slug(value)
+
+    @field_validator("brand", mode="before")
+    @classmethod
+    def normalize_brand(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+    @field_validator("brand")
+    @classmethod
+    def reject_null_brand(cls, value: str | None) -> str | None:
+        if value is None:
+            raise ValueError("brand cannot be null")
+        return value
 
 
 class PaginatedProducts(BaseModel):

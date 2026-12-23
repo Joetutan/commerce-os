@@ -2,7 +2,7 @@
 
 ## Current suite
 
-Eleven suites (191 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
+Eleven suites (248 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
 
 ### Auth (`tests/test_auth_mvp.py`, 10 tests)
 
@@ -19,13 +19,62 @@ Eleven suites (191 tests) run against a real Postgres database, from HTTP entry 
 | `test_me_rejects_expired_token` | `401` for an expired JWT |
 | `test_duplicate_email_violates_db_constraint` | The database unique constraint rejects duplicates |
 
-### Catalog (`tests/test_catalog_mvp.py`, 16 tests)
+### Catalog (`tests/test_catalog_mvp.py`, 69 tests)
 
 | Test | What it verifies |
 | --- | --- |
 | `test_list_products_returns_only_active` | List excludes draft and archived products |
 | `test_list_products_paginates` | `limit`/`offset` slice results and echo in the envelope |
 | `test_list_products_returns_empty_page` | Empty catalog returns `200` with `items: []` and `total: 0` |
+| `test_list_products_filters_by_catalog` | `catalog_id` restricts the list to products in that catalog |
+| `test_list_products_catalog_filter_applies_to_total` | `total` reflects the catalog filter, excluding other catalogs |
+| `test_list_products_catalog_filter_paginates` | `limit`/`offset` page the catalog-filtered set |
+| `test_list_products_catalog_filter_keeps_inactive_hidden` | Catalog scoping still excludes draft and archived products |
+| `test_list_products_unknown_catalog_returns_empty_page` | Unknown `catalog_id` returns `200` with an empty page |
+| `test_list_products_rejects_invalid_catalog_id` | Non-UUID `catalog_id` returns `422` |
+| `test_search_matches_product_name` | `key_word` matches a product name |
+| `test_search_matches_product_slug` | `key_word` matches a product slug |
+| `test_search_matches_brand` | `key_word` matches a brand substring |
+| `test_search_matches_description` | `key_word` matches the product description |
+| `test_search_matches_variant_sku` | `key_word` matches a variant SKU |
+| `test_search_matches_variant_name` | `key_word` matches a variant name |
+| `test_search_is_case_insensitive` | `key_word` matching is case-insensitive |
+| `test_search_treats_like_wildcards_literally` | `%` and `_` in `key_word` match literal characters, not wildcards |
+| `test_search_trims_and_ignores_empty_key_word` | Padded `key_word` is trimmed; whitespace-only applies no filter |
+| `test_search_keeps_inactive_products_hidden` | Matching draft products stay excluded |
+| `test_search_no_match_returns_empty_page` | A non-matching `key_word` returns `200` with an empty page |
+| `test_search_total_reflects_filter` | `total` reflects the search filter |
+| `test_search_rejects_overlong_key_word` | `key_word` over 200 characters returns `422` |
+| `test_list_products_filters_by_brand` | `brand` restricts the list to exact brand matches |
+| `test_list_products_brand_filter_is_case_insensitive` | `brand` matching is case-insensitive |
+| `test_list_products_brand_filter_requires_exact_match` | `brand` does not match superstrings or partial values |
+| `test_list_products_brand_filter_trims_and_ignores_empty` | Padded `brand` is trimmed; empty and whitespace-only apply no filter |
+| `test_list_products_brand_filter_combines_with_key_word_and_catalog` | `brand` combines with `key_word` and `catalog_id` |
+| `test_list_products_brand_filter_applies_to_total` | `total` reflects the brand filter even when `limit` truncates the page |
+| `test_list_products_rejects_overlong_brand` | `brand` over 255 characters returns `422` |
+| `test_list_products_filters_by_min_price` | `min_price` includes products whose cheapest variant price is at or above the bound |
+| `test_list_products_filters_by_max_price` | `max_price` includes products whose cheapest variant price is at or below the bound |
+| `test_list_products_filters_by_price_range` | `min_price` and `max_price` combine as an inclusive range |
+| `test_list_products_price_filter_uses_cheapest_variant` | Multi-variant products filter on `MIN(variant.price)`, not any or max variant |
+| `test_list_products_price_filter_excludes_variantless_products` | Variant-less products stay listed without bounds and are excluded when either bound is set |
+| `test_list_products_min_price_above_max_price_returns_empty_page` | `min_price > max_price` returns `200` with an empty page |
+| `test_list_products_price_filter_applies_to_total` | `total` reflects the price filter even when `limit` truncates the page |
+| `test_list_products_rejects_negative_min_price` | Negative `min_price` returns `422` |
+| `test_list_products_rejects_negative_max_price` | Negative `max_price` returns `422` |
+| `test_list_products_available_true_includes_untracked_variant` | `available=true` includes an untracked variant |
+| `test_list_products_available_true_includes_in_stock_variant` | `available=true` includes a tracked variant with positive sellable stock |
+| `test_list_products_available_true_excludes_fully_reserved_variant` | `available=true` excludes a fully reserved tracked variant |
+| `test_list_products_available_false_returns_only_sold_out_products` | `available=false` returns only sold-out products, excluding untracked and in-stock variants |
+| `test_list_products_available_false_includes_variantless_products` | Variant-less products are unavailable: excluded by `true`, included by `false` |
+| `test_list_products_available_filter_applies_to_total` | `total` reflects the availability filter even when `limit` truncates the page |
+| `test_list_products_rejects_invalid_available` | Non-boolean `available` returns `422` |
+| `test_list_products_sorts_by_newest` | `sort=newest` orders by explicit `created_at` descending |
+| `test_list_products_sorts_price_asc` | `sort=price_asc` orders by `MIN(variant.price)` ascending, including multi-variant products |
+| `test_list_products_sorts_price_desc` | `sort=price_desc` orders by `MIN(variant.price)` descending, including multi-variant products |
+| `test_list_products_price_sorts_place_variantless_last` | Variant-less products sort last in both price directions (`NULLS LAST`) |
+| `test_list_products_defaults_to_name_sort` | Omitting `sort` keeps name ordering |
+| `test_list_products_sort_combines_with_filters` | `sort` combines with filters and `limit`; `total` remains the filtered count |
+| `test_list_products_rejects_invalid_sort` | Invalid `sort` returns `422` |
 | `test_get_product_returns_active_product` | Detail by slug returns the product and its variants |
 | `test_get_product_hides_inactive_products` | Draft and archived slugs return `404` (parametrized) |
 | `test_get_product_unknown_slug_returns_404` | Unknown slug returns `404` |
@@ -34,11 +83,15 @@ Eleven suites (191 tests) run against a real Postgres database, from HTTP entry 
 | `test_get_variant_unknown_sku_returns_404` | Unknown SKU returns `404` |
 | `test_product_create_normalizes_slug` | `ProductCreate` trims and lowercases the slug |
 | `test_product_create_allows_empty_variants` | `ProductCreate` does not require variants; they are added separately |
+| `test_product_create_requires_brand` | `ProductCreate` rejects a missing `brand` |
+| `test_product_create_rejects_blank_brand` | Whitespace-only `brand` is trimmed to empty and rejected |
+| `test_product_create_rejects_overlong_brand` | `brand` longer than 255 characters is rejected |
+| `test_product_create_trims_brand` | `ProductCreate` trims surrounding whitespace from `brand` |
 | `test_variant_create_rejects_negative_price` | Negative prices fail schema validation |
 | `test_variant_create_rejects_a_currency_field` | Variants cannot set `currency`; it comes from the catalog |
 | `test_negative_price_violates_db_constraint` | The database check constraint rejects negative prices |
 
-### Catalog admin (`tests/test_catalog_admin.py`, 10 tests)
+### Catalog admin (`tests/test_catalog_admin.py`, 14 tests)
 
 | Test | What it verifies |
 | --- | --- |
@@ -48,6 +101,10 @@ Eleven suites (191 tests) run against a real Postgres database, from HTTP entry 
 | `test_create_product_requires_an_existing_catalog` | Unknown `catalog_id` returns `404` |
 | `test_create_list_and_get_product` | Create returns `201` as a draft with no variants; admin list and detail work; drafts stay out of the public catalog |
 | `test_update_product` | `PATCH` updates only the supplied fields and leaves the slug alone |
+| `test_create_product_requires_brand` | Create without `brand` returns `422` |
+| `test_create_product_rejects_blank_brand` | Whitespace-only `brand` returns `422` |
+| `test_update_product_brand` | `PATCH` updates `brand` and preserves other fields |
+| `test_update_product_rejects_null_brand` | Explicit `brand: null` on update returns `422` |
 | `test_add_variant_and_publish` | Add variant returns `201` with the catalog currency; publishing returns `active` and the product appears publicly |
 | `test_variant_rejects_a_currency_override` | Sending `currency` on a variant returns `422` |
 | `test_update_and_delete_variant` | Variant `PATCH` updates price; `DELETE` returns `204` |
@@ -320,10 +377,11 @@ uv run pytest -q
 Expected:
 
 ```
-........................................................................ [ 37%]
-........................................................................ [ 75%]
-...............................................                          [100%]
-191 passed
+........................................................................ [ 29%]
+........................................................................ [ 58%]
+........................................................................ [ 87%]
+................................                                         [100%]
+248 passed
 ```
 
 ## How the test database works

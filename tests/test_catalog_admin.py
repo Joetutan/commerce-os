@@ -49,6 +49,7 @@ def _create_product(client, headers, catalog_id: str, **overrides) -> dict:
         "catalog_id": catalog_id,
         "slug": "classic-tshirt",
         "name": "Classic T-Shirt",
+        "brand": "Acme",
     }
     payload.update(overrides)
     response = client.post(ADMIN_PRODUCTS_URL, json=payload, headers=headers)
@@ -118,6 +119,7 @@ def test_create_product_requires_an_existing_catalog(client, admin_headers) -> N
             "catalog_id": "00000000-0000-0000-0000-000000000000",
             "slug": "classic-tshirt",
             "name": "Classic T-Shirt",
+            "brand": "Acme",
         },
         headers=admin_headers,
     )
@@ -132,6 +134,7 @@ def test_create_list_and_get_product(client, admin_headers) -> None:
 
     assert product["status"] == "draft"
     assert product["catalog_id"] == catalog["id"]
+    assert product["brand"] == "Acme"
     assert product["variants"] == []
 
     listed = client.get(ADMIN_PRODUCTS_URL, headers=admin_headers)
@@ -160,6 +163,67 @@ def test_update_product(client, admin_headers) -> None:
     assert response.status_code == 200
     assert response.json()["name"] == "Renamed T-Shirt"
     assert response.json()["slug"] == "classic-tshirt"
+
+
+def test_create_product_requires_brand(client, admin_headers) -> None:
+    catalog = _create_catalog(client, admin_headers)
+
+    response = client.post(
+        ADMIN_PRODUCTS_URL,
+        json={
+            "catalog_id": catalog["id"],
+            "slug": "classic-tshirt",
+            "name": "Classic T-Shirt",
+        },
+        headers=admin_headers,
+    )
+
+    assert response.status_code == 422
+
+
+def test_create_product_rejects_blank_brand(client, admin_headers) -> None:
+    catalog = _create_catalog(client, admin_headers)
+
+    response = client.post(
+        ADMIN_PRODUCTS_URL,
+        json={
+            "catalog_id": catalog["id"],
+            "slug": "classic-tshirt",
+            "name": "Classic T-Shirt",
+            "brand": "   ",
+        },
+        headers=admin_headers,
+    )
+
+    assert response.status_code == 422
+
+
+def test_update_product_brand(client, admin_headers) -> None:
+    catalog = _create_catalog(client, admin_headers)
+    product = _create_product(client, admin_headers, catalog["id"])
+
+    response = client.patch(
+        f"{ADMIN_PRODUCTS_URL}/{product['id']}",
+        json={"brand": "New Brand"},
+        headers=admin_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["brand"] == "New Brand"
+    assert response.json()["name"] == "Classic T-Shirt"
+
+
+def test_update_product_rejects_null_brand(client, admin_headers) -> None:
+    catalog = _create_catalog(client, admin_headers)
+    product = _create_product(client, admin_headers, catalog["id"])
+
+    response = client.patch(
+        f"{ADMIN_PRODUCTS_URL}/{product['id']}",
+        json={"brand": None},
+        headers=admin_headers,
+    )
+
+    assert response.status_code == 422
 
 
 def test_add_variant_and_publish(client, admin_headers) -> None:

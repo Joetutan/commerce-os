@@ -48,7 +48,11 @@ def _make_product(
         db_session.add(catalog)
         db_session.commit()
     product = Product(
-        catalog_id=catalog.id, slug=slug, name="Classic Tee", status=status
+        catalog_id=catalog.id,
+        slug=slug,
+        name="Classic Tee",
+        brand="Acme",
+        status=status,
     )
     product.variants.extend(variants)
     db_session.add(product)

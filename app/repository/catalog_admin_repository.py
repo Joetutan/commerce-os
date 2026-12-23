@@ -42,12 +42,14 @@ class CatalogAdminRepository:
         catalog_id: UUID,
         slug: str,
         name: str,
+        brand: str,
         description: str,
     ) -> Product:
         product = Product(
             catalog_id=catalog_id,
             slug=slug,
             name=name,
+            brand=brand,
             description=description,
             status=ProductStatus.DRAFT,
         )

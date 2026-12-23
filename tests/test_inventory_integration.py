@@ -60,6 +60,7 @@ def _make_catalog(db_session: Session) -> dict:
         catalog_id=catalog.id,
         slug="classic-tee",
         name="Classic Tee",
+        brand="Acme",
         status=ProductStatus.ACTIVE,
     )
     product.variants.extend(

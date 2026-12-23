@@ -109,14 +109,14 @@ A catalog owns exactly one currency; every product inherits it. Create one per c
 
 ### Products
 
-| Slug | Catalog | Name | Description | Final status |
-| --- | --- | --- | --- | --- |
-| `classic-tee` | `us-store` | Classic Tee | Soft cotton crew neck | `active` |
-| `everyday-hoodie` | `us-store` | Everyday Hoodie | Fleece pullover hoodie | `draft` |
-| `vintage-cap` | `us-store` | Vintage Cap | Washed cotton cap | `active` |
-| `winter-scarf` | `eu-store` | Winter Scarf | Wool blend scarf | `archived` |
-| `sample-mug` | `us-store` | Sample Mug | 350 ml ceramic mug | `active` |
-| `trail-sneaker` | `eu-store` | Trail Sneaker | Lightweight trail sneaker | `active` |
+| Slug | Catalog | Name | Brand | Description | Final status |
+| --- | --- | --- | --- | --- | --- |
+| `classic-tee` | `us-store` | Classic Tee | Acme | Soft cotton crew neck | `active` |
+| `everyday-hoodie` | `us-store` | Everyday Hoodie | Northwind | Fleece pullover hoodie | `draft` |
+| `vintage-cap` | `us-store` | Vintage Cap | Acme | Washed cotton cap | `active` |
+| `winter-scarf` | `eu-store` | Winter Scarf | Northwind | Wool blend scarf | `archived` |
+| `sample-mug` | `us-store` | Sample Mug | Acme | 350 ml ceramic mug | `active` |
+| `trail-sneaker` | `eu-store` | Trail Sneaker | Northwind | Lightweight trail sneaker | `active` |
 
 `sample-mug` intentionally starts with no variants, so publishing it first returns `409`, then a variant is added and it is published.
 
@@ -155,13 +155,13 @@ catalog() {
 }
 
 product() {
-  # $1 catalog id, $2 slug, $3 name, $4 description
+  # $1 catalog id, $2 slug, $3 name, $4 brand, $5 description
   curl -sS -X POST "$BASE/api/v1/admin/catalog/products" \
     -H "Authorization: Bearer $ADMIN_TOKEN" \
     -H 'Content-Type: application/json' \
     -d "$(jq -n --arg cid "$1" --arg slug "$2" --arg name "$3" \
-      --arg description "$4" \
-      '{catalog_id: $cid, slug: $slug, name: $name, description: $description}')" \
+      --arg brand "$4" --arg description "$5" \
+      '{catalog_id: $cid, slug: $slug, name: $name, brand: $brand, description: $description}')" \
     | jq -r .id
 }
 
@@ -179,12 +179,12 @@ variant() {
 USD_CATALOG=$(catalog '{"slug":"us-store","name":"US Store","currency":"USD"}')
 EUR_CATALOG=$(catalog '{"slug":"eu-store","name":"EU Store","currency":"EUR"}')
 
-TEE=$(product "$USD_CATALOG" classic-tee "Classic Tee" "Soft cotton crew neck")
-HOODIE=$(product "$USD_CATALOG" everyday-hoodie "Everyday Hoodie" "Fleece pullover hoodie")
-CAP=$(product "$USD_CATALOG" vintage-cap "Vintage Cap" "Washed cotton cap")
-MUG=$(product "$USD_CATALOG" sample-mug "Sample Mug" "350 ml ceramic mug")
-SCARF=$(product "$EUR_CATALOG" winter-scarf "Winter Scarf" "Wool blend scarf")
-SNEAKER=$(product "$EUR_CATALOG" trail-sneaker "Trail Sneaker" "Lightweight trail sneaker")
+TEE=$(product "$USD_CATALOG" classic-tee "Classic Tee" "Acme" "Soft cotton crew neck")
+HOODIE=$(product "$USD_CATALOG" everyday-hoodie "Everyday Hoodie" "Northwind" "Fleece pullover hoodie")
+CAP=$(product "$USD_CATALOG" vintage-cap "Vintage Cap" "Acme" "Washed cotton cap")
+MUG=$(product "$USD_CATALOG" sample-mug "Sample Mug" "Acme" "350 ml ceramic mug")
+SCARF=$(product "$EUR_CATALOG" winter-scarf "Winter Scarf" "Northwind" "Wool blend scarf")
+SNEAKER=$(product "$EUR_CATALOG" trail-sneaker "Trail Sneaker" "Northwind" "Lightweight trail sneaker")
 ```
 
 ### Add variants
@@ -252,6 +252,149 @@ curl -sS -X PATCH "$BASE/api/v1/admin/catalog/products/$SCARF/archive" \
 curl -sS "$BASE/api/v1/catalog/products" | jq '{total, slugs: [.items[].slug]}'
 curl -sS "$BASE/api/v1/catalog/product/classic-tee" | jq '{slug, status, variants: [.variants[].sku]}'
 curl -sS -o /dev/null -w '%{http_code}\n' "$BASE/api/v1/catalog/product/winter-scarf"
+```
+
+The four active products are `classic-tee` (min price 19.99, Acme, `us-store`), `sample-mug` (12.50, Acme, `us-store`), `trail-sneaker` (89.00, Northwind, `eu-store`), and `vintage-cap` (15.75, Acme, `us-store`). `everyday-hoodie` is a draft and `winter-scarf` is archived, so both stay hidden.
+
+#### Search (`key_word`)
+
+`key_word` is a case-insensitive substring match over product name, slug, description, brand, and variant SKU/name.
+
+| Request | Expected |
+| --- | --- |
+| `GET /api/v1/catalog/products?key_word=tee` | `total: 1`, `["classic-tee"]` |
+| `GET /api/v1/catalog/products?key_word=ACME` | `total: 3`, `["classic-tee", "sample-mug", "vintage-cap"]` |
+| `GET /api/v1/catalog/products?key_word=TEE-BLK-S` | `total: 1`, `["classic-tee"]` |
+| `GET /api/v1/catalog/products?key_word=ceramic` | `total: 1`, `["sample-mug"]` |
+| `GET /api/v1/catalog/products?key_word=hoodie` | `total: 0`, `[]` (draft hidden) |
+
+```bash
+for TERM in tee ACME TEE-BLK-S ceramic hoodie; do
+  curl -sS --get "$BASE/api/v1/catalog/products" \
+    --data-urlencode "key_word=$TERM" \
+    | jq -c --arg term "$TERM" \
+      '{key_word: $term, total, slugs: [.items[].slug]}'
+done
+```
+
+#### Brand (`brand`)
+
+`brand` is an exact, case-insensitive match. It is trimmed, and a partial brand does not match.
+
+| Request | Expected |
+| --- | --- |
+| `GET /api/v1/catalog/products?brand=acme` | `total: 3`, `["classic-tee", "sample-mug", "vintage-cap"]` |
+| `GET /api/v1/catalog/products?brand=Northwind` | `total: 1`, `["trail-sneaker"]` |
+| `GET /api/v1/catalog/products?brand=north` | `total: 0`, `[]` |
+
+```bash
+for BRAND in acme Northwind north; do
+  curl -sS --get "$BASE/api/v1/catalog/products" \
+    --data-urlencode "brand=$BRAND" \
+    | jq -c --arg brand "$BRAND" \
+      '{brand: $brand, total, slugs: [.items[].slug]}'
+done
+```
+
+#### Price (`min_price`, `max_price`)
+
+Price bounds are inclusive and compare against the product's cheapest variant price, `MIN(variant.price)`. There is no `currency` param; use `catalog_id` to scope to one currency.
+
+| Request | Expected |
+| --- | --- |
+| `GET /api/v1/catalog/products?max_price=15.75` | `total: 2`, `["sample-mug", "vintage-cap"]` |
+| `GET /api/v1/catalog/products?min_price=20` | `total: 1`, `["trail-sneaker"]` |
+| `GET /api/v1/catalog/products?min_price=15&max_price=20` | `total: 2`, `["classic-tee", "vintage-cap"]` |
+| `GET /api/v1/catalog/products?min_price=90` | `total: 0`, `[]` (`trail-sneaker` cheapest is 89.00, not 95.00) |
+
+```bash
+curl -sS --get "$BASE/api/v1/catalog/products" \
+  --data-urlencode "max_price=15.75" | jq '{total, slugs: [.items[].slug]}'
+
+curl -sS --get "$BASE/api/v1/catalog/products" \
+  --data-urlencode "min_price=20" | jq '{total, slugs: [.items[].slug]}'
+
+curl -sS --get "$BASE/api/v1/catalog/products" \
+  --data-urlencode "min_price=15" \
+  --data-urlencode "max_price=20" | jq '{total, slugs: [.items[].slug]}'
+
+curl -sS --get "$BASE/api/v1/catalog/products" \
+  --data-urlencode "min_price=90" | jq '{total, slugs: [.items[].slug]}'
+```
+
+#### Catalog scoping (`catalog_id`)
+
+| Request | Expected |
+| --- | --- |
+| `GET /api/v1/catalog/products?catalog_id=$USD_CATALOG` | `total: 3`, `["classic-tee", "sample-mug", "vintage-cap"]` |
+| `GET /api/v1/catalog/products?catalog_id=$EUR_CATALOG` | `total: 1`, `["trail-sneaker"]` |
+| `GET /api/v1/catalog/products?catalog_id=00000000-0000-0000-0000-000000000000` | `total: 0`, `[]` |
+
+```bash
+curl -sS --get "$BASE/api/v1/catalog/products" \
+  --data-urlencode "catalog_id=$USD_CATALOG" | jq '{total, slugs: [.items[].slug]}'
+
+curl -sS --get "$BASE/api/v1/catalog/products" \
+  --data-urlencode "catalog_id=$EUR_CATALOG" | jq '{total, slugs: [.items[].slug]}'
+```
+
+#### Availability (`available`)
+
+Track `sample-mug` at zero so one active product is sold out while the others remain untracked and sellable. `sample-mug` is not used by the later cart or inventory examples.
+
+```bash
+MUG_VARIANT=$(curl -sS "$BASE/api/v1/catalog/variant/MUG-CREAM-350" | jq -r .id)
+
+curl -sS -X PATCH "$BASE/api/v1/admin/inventory/$MUG_VARIANT" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"on_hand":0}' | jq '{sku, on_hand, reserved, available}'
+# {"sku":"MUG-CREAM-350","on_hand":0,"reserved":0,"available":0}
+```
+
+| Request | Expected |
+| --- | --- |
+| `GET /api/v1/catalog/products?available=true` | `total: 3`, `["classic-tee", "trail-sneaker", "vintage-cap"]` |
+| `GET /api/v1/catalog/products?available=false` | `total: 1`, `["sample-mug"]` |
+
+```bash
+curl -sS --get "$BASE/api/v1/catalog/products" \
+  --data-urlencode "available=true" | jq '{total, slugs: [.items[].slug]}'
+
+curl -sS --get "$BASE/api/v1/catalog/products" \
+  --data-urlencode "available=false" | jq '{total, slugs: [.items[].slug]}'
+```
+
+Availability is a list filter only: untracked variants count as sellable, a tracked variant is sellable when `on_hand - reserved > 0`, and a fully reserved product is unavailable. It exposes no stock counts or per-variant availability.
+
+#### Sorting (`sort`)
+
+Omitting `sort` defaults to `name`. `newest` uses `created_at DESC, id DESC`; price modes use `MIN(variant.price)` with `NULLS LAST`, then name and id. Since the seed calls are separate requests, `newest` is the reverse active creation order.
+
+| Request | Expected |
+| --- | --- |
+| `GET /api/v1/catalog/products` or `?sort=name` | `total: 4`, `["classic-tee", "sample-mug", "trail-sneaker", "vintage-cap"]` |
+| `GET /api/v1/catalog/products?sort=newest` | `total: 4`, `["trail-sneaker", "sample-mug", "vintage-cap", "classic-tee"]` |
+| `GET /api/v1/catalog/products?sort=price_asc` | `total: 4`, `["sample-mug", "vintage-cap", "classic-tee", "trail-sneaker"]` |
+| `GET /api/v1/catalog/products?sort=price_desc` | `total: 4`, `["trail-sneaker", "classic-tee", "vintage-cap", "sample-mug"]` |
+
+```bash
+for SORT in name newest price_asc price_desc; do
+  curl -sS --get "$BASE/api/v1/catalog/products" \
+    --data-urlencode "sort=$SORT" \
+    | jq -c --arg sort "$SORT" \
+      '{sort: $sort, total, slugs: [.items[].slug]}'
+done
+```
+
+`sort` combines with filters. Pagination applies after filtering and sorting, while `total` remains the full filtered count:
+
+```bash
+curl -sS --get "$BASE/api/v1/catalog/products" \
+  --data-urlencode "brand=acme" \
+  --data-urlencode "sort=price_desc" \
+  --data-urlencode "limit=2" | jq '{total, slugs: [.items[].slug]}'
+# {"total":3,"slugs":["classic-tee","vintage-cap"]}
 ```
 
 ### Admin catalog
@@ -694,9 +837,13 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
 | Case | Command | Expected |
 | --- | --- | --- |
 | Duplicate product slug | create `classic-tee` again | `409` |
+| Missing brand | create a product without `brand` | `422` |
 | Duplicate SKU | add `TEE-BLK-S` to `vintage-cap` | `409` |
 | Publish with no variants | create a product, publish immediately | `409` |
 | Invalid status filter | `?status=foo` | `422` |
+| Invalid sort | `GET /api/v1/catalog/products?sort=cheapest` | `422` |
+| Invalid availability | `GET /api/v1/catalog/products?available=maybe` | `422` |
+| Negative price bound | `GET /api/v1/catalog/products?min_price=-1` | `422` |
 | Invalid slug | create with `"My Product"` | `422` |
 | Unknown catalog | create a product with a random `catalog_id` | `404` |
 | Variant currency field | variant with `"currency":"USD"` | `422` (currency comes from the catalog) |
@@ -711,7 +858,7 @@ curl -sS -X POST "$BASE/api/v1/admin/catalog/products" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'Content-Type: application/json' \
   -d "$(jq -n --arg cid "$USD_CATALOG" \
-    '{catalog_id: $cid, slug: "classic-tee", name: "Duplicate"}')"
+    '{catalog_id: $cid, slug: "classic-tee", name: "Duplicate", brand: "Acme"}')"
 
 curl -sS -X POST "$BASE/api/v1/admin/catalog/products/$CAP/variants" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \

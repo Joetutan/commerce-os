@@ -58,7 +58,7 @@ See [`docs/dev-cheatsheet.md`](docs/dev-cheatsheet.md) for the full daily toolbo
 
 Testing: [`docs/testing.md`](docs/testing.md) covers the auth, catalog, catalog admin, cart, order, order admin, inventory, and payment suites, including hosted sessions and signed webhooks; [`docs/testing-waitlist.md`](docs/testing-waitlist.md) tracks future coverage.
 
-Catalog: [`docs/catalog-todo.md`](docs/catalog-todo.md) tracks the remaining catalog follow-ups.
+Catalog: [`docs/catalog-todo.md`](docs/catalog-todo.md) tracks the remaining catalog follow-ups; public search, filters, and sorting are implemented and documented in [`docs/catalog-search-todo.md`](docs/catalog-search-todo.md), with manual walkthrough examples in [`docs/manual-test-data.md`](docs/manual-test-data.md).
 
 Cart: [`docs/cart-todo.md`](docs/cart-todo.md) documents phase one.
 
