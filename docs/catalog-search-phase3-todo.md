@@ -37,7 +37,7 @@ After Phase 3:
 - Search ranking, stemming, tokenization, typo tolerance, or full-text search.
 - `pg_trgm`, GIN, or any index/migration; current head stays `1f6bd5e8f91d`.
 - Searching admin product lists or changing detail/variant endpoints.
-- Searching variant JSONB attributes (optional Phase 9).
+- Searching variant JSONB attributes (deferred to future improvements).
 - Response schema changes.
 - Manual `curl` walkthrough examples; Phase 8 owns those.
 

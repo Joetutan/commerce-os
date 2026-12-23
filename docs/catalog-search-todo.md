@@ -1,13 +1,13 @@
 # Catalog Search Todo
 
 Search, filtering, and sorting for the **public product list**, including the
-required `brand` product field it depends on. This is a planned feature: nothing
-below is implemented yet.
+required `brand` product field it depends on. Phases 0–7 are implemented; Phase 8
+completes the documentation and manual walkthrough.
 
-The list endpoint today is `GET /api/v1/catalog/products`, which returns active
-products ordered by `Product.name, Product.id` with `limit`/`offset`. Most
-phases add query parameters on top of that endpoint. Phase 1 also adds a required
-`brand` field, which touches the model, a migration, admin create/update, and the
+The list endpoint is `GET /api/v1/catalog/products`, which returns active
+products with `limit`/`offset` and the query parameters below, ordered by
+`Product.name, Product.id` unless `sort` requests another order. Phase 1 added
+the required `brand` field across the model, migration, admin create/update, and
 product response.
 
 For the domain overview, see [`catalog-todo.md`](catalog-todo.md). For the stock
@@ -21,9 +21,9 @@ In: a required `brand` field on products, `key_word` search, `brand` filter,
 
 Out: full-text ranking, faceting, media, multi-currency, `pg_trgm`/GIN indexes,
 brand as a separate table, brand on cart/order snapshots, and variant JSONB
-attribute filters (sketched as an optional phase, not committed).
+attribute filters (deferred to [Future improvements](#future-improvements)).
 
-One migration is required (`products.brand`). No index changes.
+One migration was added (`products.brand`). No index changes.
 
 ## Query surface
 
@@ -44,8 +44,8 @@ Invalid `sort`, a non-UUID `catalog_id`, a negative price, or an overlong
 `key_word`/`brand` returns `422` through normal FastAPI validation. An
 invalid `sort` matches the existing `?status=foo` behavior.
 
-Each param is added end-to-end in its own phase (see [Phases](#phases)); the
-full table is the end state, not the Phase 0 state.
+Each param was added end-to-end in its own phase (see [Phases](#phases)); the
+full table is the implemented surface.
 
 ## Semantics
 
@@ -196,7 +196,7 @@ brand filtering are plain predicates on `products` (no join), for example
 | `app/schemas/catalog_schema.py` | `brand` on `ProductCreate`, `ProductUpdate`, `ProductResponse` |
 | `app/repository/catalog_admin_repository.py` | `create_product` accepts and persists `brand` |
 | `app/service/catalog_admin_service.py` | `create_product` forwards `brand` |
-| `app/repository/catalog_repository.py` | New keyword args on `get_active_products`; one `_filters(...)` helper and one sort mapping shared by the page and count queries |
+| `app/repository/catalog_repository.py` | Optional filter/sort params on `get_active_products`; shared `criteria` for page and count; `_min_price_subquery`, `_available_variant_exists`, and `_sort_order_by` |
 | `app/service/catalog_service.py` | Pass the options through |
 | `app/api/routes/catalog_routes.py` | Query parameters |
 | `tests/test_catalog_mvp.py` | Brand in helpers/expected JSON; inventory helper; per-phase tests |
@@ -349,18 +349,21 @@ Detailed breakdown in [`catalog-search-phase7-todo.md`](catalog-search-phase7-to
 
 ### Phase 8: docs and manual walkthrough
 
-- [ ] Update [`catalog-todo.md`](catalog-todo.md): describe the query surface and
+- [x] Update [`catalog-todo.md`](catalog-todo.md): describe the query surface and
       brand field; close the "filter by currency or price range" follow-up.
-- [ ] Update [`testing.md`](testing.md): catalog table and suite totals.
-- [ ] Update [`manual-test-data.md`](manual-test-data.md): `curl` examples for
+- [x] Update [`testing.md`](testing.md): catalog table and suite totals.
+- [x] Update [`manual-test-data.md`](manual-test-data.md): `curl` examples for
       search, brand, price, availability, catalog scoping, and each sort.
-- [ ] Note in [`inventory-todo.md`](inventory-todo.md) that `available` is a list
+- [x] Note in [`inventory-todo.md`](inventory-todo.md) that `available` is a list
       filter, not the public availability read.
-- [ ] Update the `README.md` catalog pointer.
+- [x] Update the `README.md` catalog pointer.
 
-### Optional phase 9: variant attribute filters
+## Future improvements
 
-Not committed. Sketch only, so the shape can be decided later.
+### Variant attribute filters
+
+Deferred from the optional phase 9 sketch; not committed. Sketch only, so the
+shape can be decided later.
 
 - `?attr=color:black` (repeatable) or `?attr[color]=black`.
 - JSONB containment: `product_variants.attributes @> '{"color": "black"}'`,
@@ -394,8 +397,9 @@ Not committed. Sketch only, so the shape can be decided later.
    with `key_word`) or `404` (resource-style). Current plan: empty page.
 3. **`min_price > max_price`** — empty page (current plan) or `422` as a
    contradictory request.
-4. **JSONB attribute filters** — promote optional phase 9, and if so, which
-   parameter shape and AND/OR semantics.
+4. **JSONB attribute filters** — deferred to
+   [Future improvements](#future-improvements); revisit parameter shape and
+   AND/OR semantics before committing.
 5. **Search ranking** — out of scope now; revisit if substring search proves too
    blunt.
 
@@ -431,5 +435,5 @@ uv run alembic check
 - Full-text search (`tsvector`) and relevance ranking.
 - `pg_trgm` + GIN index for substring search at scale.
 - Faceted counts and filter metadata.
-- Variant JSONB attribute filtering (optional phase 9).
+- Variant JSONB attribute filtering (see [Future improvements](#future-improvements)).
 - Search analytics and zero-result logging.

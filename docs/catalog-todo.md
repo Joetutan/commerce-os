@@ -4,9 +4,11 @@ Status of the Catalog domain. Public reads and admin writes are in place; the re
 
 ## Current state
 
-- Models: `Catalog`, `Product`, `ProductVariant`, `ProductStatus` (draft / active / archived). `Product.brand` is a required `String(255)` column; every product carries one.
+- Models: `Catalog`, `Product`, `ProductVariant`, `ProductStatus` (draft / active / archived). `Product.brand` is a required `String(255) NOT NULL` column; create/update trim it, blank values return `422`, and public/admin product responses include it.
 - A catalog owns exactly one ISO 4217 `currency`; products belong to a catalog and variants inherit its currency. Variants do not store a currency.
-- Public routes: list active products, get an active product by slug, get a variant by SKU. Inactive rows return `404`.
+- Public routes: `GET /api/v1/catalog/products` lists active products with `limit`/`offset`; optional `key_word`, `brand`, `catalog_id`, `min_price`, `max_price`, `available`, and `sort` filter or order the page and its filtered `total`. `GET /api/v1/catalog/product/{slug}` and `GET /api/v1/catalog/variant/{sku}` return active rows; inactive rows return `404`.
+- Public query surface: `key_word` is a case-insensitive substring match over product name, slug, description, brand, and variant SKU/name; `brand` is an exact case-insensitive match; price bounds compare inclusive `min_price`/`max_price` against `MIN(variant.price)`; `available` requires at least one sellable variant (untracked counts as sellable); `sort` accepts `name` (default), `newest`, `price_asc`, and `price_desc`, with `Product.id` as the final tiebreak.
+- There is no `currency` query param: each catalog owns one currency, `catalog_id` scopes the list, and `min_price`/`max_price` cover price filtering.
 - Admin routes live under `/api/v1/admin/catalog` with router-level `Depends(require_admin)`.
 - Creating a product always produces a `draft`; publishing and archiving are separate `PATCH` actions.
 - Admin create accepts no nested variants; each variant is added through its own route.
@@ -54,7 +56,8 @@ Status of the Catalog domain. Public reads and admin writes are in place; the re
 
 - [ ] Add product context to `VariantResponse` (`product_id`, `product_name`, `product_slug`) if Cart needs it to render a line.
 - [ ] Decide whether the public `ProductResponse` should keep `status`, since it is always `"active"`.
-- [ ] Search, filters, and sorting for the public product list; planned in [`catalog-search-todo.md`](catalog-search-todo.md).
+- [x] Search, filters, and sorting for the public product list; implemented and documented in [`catalog-search-todo.md`](catalog-search-todo.md), with manual examples in [`manual-test-data.md`](manual-test-data.md).
+- [x] "Filter by currency or price range" follow-up: closed. There is no separate `currency` param because each catalog owns one currency and `catalog_id` scopes the list; price range filtering uses `min_price`/`max_price` against `MIN(variant.price)`.
 
 ## Future changes
 
