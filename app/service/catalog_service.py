@@ -1,3 +1,4 @@
+from decimal import Decimal
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -21,6 +22,8 @@ class CatalogService:
         catalog_id: UUID | None = None,
         key_word: str | None = None,
         brand: str | None = None,
+        min_price: Decimal | None = None,
+        max_price: Decimal | None = None,
     ) -> PaginatedProducts:
 
         if key_word is not None:
@@ -35,6 +38,8 @@ class CatalogService:
             catalog_id=catalog_id,
             key_word=key_word,
             brand=brand,
+            min_price=min_price,
+            max_price=max_price,
         )
         products = [ProductResponse.model_validate(item) for item in items]
         return PaginatedProducts(

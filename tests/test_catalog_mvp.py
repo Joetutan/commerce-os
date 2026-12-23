@@ -49,6 +49,7 @@ def _create_product(
     price: Decimal = Decimal("9.99"),
     catalog: Catalog | None = None,
     description: str | None = None,
+    with_variant: bool = True,
 ) -> Product:
     """Insert a product with one variant and return it."""
     catalog = catalog or _make_catalog(db_session)
@@ -60,13 +61,14 @@ def _create_product(
         status=status,
         description=description,
     )
-    product.variants.append(
-        ProductVariant(
-            sku=sku or f"{slug.upper()}-1",
-            name="Default",
-            price=price,
+    if with_variant:
+        product.variants.append(
+            ProductVariant(
+                sku=sku or f"{slug.upper()}-1",
+                name="Default",
+                price=price,
+            )
         )
-    )
     db_session.add(product)
     db_session.commit()
     return product
@@ -736,5 +738,175 @@ def test_list_products_brand_filter_applies_to_total(client, db_session) -> None
 
 def test_list_products_rejects_overlong_brand(client) -> None:
     response = client.get(PRODUCTS_URL, params={"brand": "x" * 256})
+
+    assert response.status_code == 422
+
+
+def test_list_products_filters_by_min_price(client, db_session) -> None:
+    _create_product(db_session, slug="alpha", price=Decimal("5.00"))
+    _create_product(db_session, slug="bravo", price=Decimal("10.00"))
+    _create_product(db_session, slug="charlie", price=Decimal("20.00"))
+
+    response = client.get(PRODUCTS_URL, params={"min_price": "10.00"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["bravo", "charlie"]
+    assert body["total"] == 2
+
+
+def test_list_products_filters_by_max_price(client, db_session) -> None:
+    _create_product(db_session, slug="alpha", price=Decimal("5.00"))
+    _create_product(db_session, slug="bravo", price=Decimal("10.00"))
+    _create_product(db_session, slug="charlie", price=Decimal("20.00"))
+
+    response = client.get(PRODUCTS_URL, params={"max_price": "10.00"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["alpha", "bravo"]
+    assert body["total"] == 2
+
+
+def test_list_products_filters_by_price_range(client, db_session) -> None:
+    _create_product(db_session, slug="alpha", price=Decimal("5.00"))
+    _create_product(db_session, slug="bravo", price=Decimal("10.00"))
+    _create_product(db_session, slug="charlie", price=Decimal("20.00"))
+    _create_product(db_session, slug="delta", price=Decimal("30.00"))
+
+    response = client.get(
+        PRODUCTS_URL,
+        params={"min_price": "10.00", "max_price": "20.00"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["bravo", "charlie"]
+    assert body["total"] == 2
+
+
+def test_list_products_price_filter_uses_cheapest_variant(client, db_session) -> None:
+    multi = _create_product(
+        db_session,
+        slug="multi",
+        name="Multi",
+        price=Decimal("10.00"),
+    )
+    multi.variants.append(
+        ProductVariant(
+            sku="MULTI-2",
+            name="Deluxe",
+            price=Decimal("100.00"),
+        )
+    )
+    db_session.add(multi)
+    db_session.commit()
+    _create_product(
+        db_session,
+        slug="other",
+        name="Other",
+        price=Decimal("20.00"),
+    )
+
+    min_response = client.get(PRODUCTS_URL, params={"min_price": "15.00"})
+
+    assert min_response.status_code == 200
+    assert [item["slug"] for item in min_response.json()["items"]] == ["other"]
+    assert min_response.json()["total"] == 1
+
+    max_response = client.get(PRODUCTS_URL, params={"max_price": "15.00"})
+
+    assert max_response.status_code == 200
+    assert [item["slug"] for item in max_response.json()["items"]] == ["multi"]
+    assert max_response.json()["total"] == 1
+
+
+def test_list_products_price_filter_excludes_variantless_products(
+    client, db_session
+) -> None:
+    _create_product(
+        db_session,
+        slug="variantless",
+        name="Variantless",
+        with_variant=False,
+    )
+    _create_product(
+        db_session,
+        slug="priced",
+        name="Priced",
+        price=Decimal("10.00"),
+    )
+
+    unfiltered = client.get(PRODUCTS_URL)
+
+    assert unfiltered.status_code == 200
+    assert [item["slug"] for item in unfiltered.json()["items"]] == [
+        "priced",
+        "variantless",
+    ]
+
+    lower = client.get(PRODUCTS_URL, params={"min_price": "0"})
+
+    assert lower.status_code == 200
+    assert [item["slug"] for item in lower.json()["items"]] == ["priced"]
+    assert lower.json()["total"] == 1
+
+    upper = client.get(PRODUCTS_URL, params={"max_price": "100.00"})
+
+    assert upper.status_code == 200
+    assert [item["slug"] for item in upper.json()["items"]] == ["priced"]
+    assert upper.json()["total"] == 1
+
+
+def test_list_products_min_price_above_max_price_returns_empty_page(
+    client, db_session
+) -> None:
+    _create_product(db_session, slug="alpha", price=Decimal("10.00"))
+
+    response = client.get(
+        PRODUCTS_URL,
+        params={"min_price": "20.00", "max_price": "10.00"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "items": [],
+        "total": 0,
+        "limit": 20,
+        "offset": 0,
+    }
+
+
+def test_list_products_price_filter_applies_to_total(client, db_session) -> None:
+    _create_product(db_session, slug="alpha", name="Alpha", price=Decimal("5.00"))
+    _create_product(db_session, slug="bravo", name="Bravo", price=Decimal("10.00"))
+    _create_product(db_session, slug="charlie", name="Charlie", price=Decimal("20.00"))
+    _create_product(db_session, slug="delta", name="Delta", price=Decimal("30.00"))
+
+    response = client.get(
+        PRODUCTS_URL,
+        params={
+            "min_price": "10.00",
+            "max_price": "20.00",
+            "limit": 1,
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["bravo"]
+    assert body["total"] == 2
+    assert body["limit"] == 1
+    assert body["offset"] == 0
+
+
+def test_list_products_rejects_negative_min_price(client) -> None:
+    response = client.get(PRODUCTS_URL, params={"min_price": "-0.01"})
+
+    assert response.status_code == 422
+
+
+def test_list_products_rejects_negative_max_price(client) -> None:
+    response = client.get(PRODUCTS_URL, params={"max_price": "-1"})
 
     assert response.status_code == 422

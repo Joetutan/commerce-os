@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
@@ -27,6 +28,8 @@ def list_products(
     catalog_id: Annotated[UUID | None, Query()] = None,
     key_word: Annotated[str | None, Query(max_length=200)] = None,
     brand: Annotated[str | None, Query(max_length=255)] = None,
+    min_price: Annotated[Decimal | None, Query(ge=0)] = None,
+    max_price: Annotated[Decimal | None, Query(ge=0)] = None,
     service: Annotated[CatalogService, Depends(get_catalog_service)] = ...,
 ) -> PaginatedProducts:
     return service.list_products(
@@ -35,6 +38,8 @@ def list_products(
         catalog_id=catalog_id,
         key_word=key_word,
         brand=brand,
+        min_price=min_price,
+        max_price=max_price,
     )
 
 

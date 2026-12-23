@@ -301,15 +301,18 @@ Detailed breakdown in [`catalog-search-phase4-todo.md`](catalog-search-phase4-to
 
 ### Phase 5: price filter
 
-- [ ] Add the `min_price` and `max_price` query params (`Decimal >= 0`) to the
+Detailed breakdown in [`catalog-search-phase5-todo.md`](catalog-search-phase5-todo.md)
+(minor phases 5.1–5.3, with code, tests, and acceptance per step).
+
+- [x] Add the `min_price` and `max_price` query params (`Decimal >= 0`) to the
       route and thread them through the service and repository.
-- [ ] Add a reusable `MIN(variant.price)` scalar subquery.
-- [ ] Apply `min_price` and `max_price` bounds against it.
-- [ ] Exclude variant-less products when either bound is set.
-- [ ] Tests: `min_price` alone; `max_price` alone; a range; a multi-variant
+- [x] Add a reusable `MIN(variant.price)` scalar subquery.
+- [x] Apply `min_price` and `max_price` bounds against it.
+- [x] Exclude variant-less products when either bound is set.
+- [x] Tests: `min_price` alone; `max_price` alone; a range; a multi-variant
       product filters on its cheapest variant; a variant-less product is
       excluded; `min_price > max_price` returns empty; `total` reflects the
-      filter.
+      filter; negative price returns `422`.
 
 ### Phase 6: availability filter
 

@@ -2,7 +2,7 @@
 
 ## Current suite
 
-Eleven suites (225 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
+Eleven suites (234 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
 
 ### Auth (`tests/test_auth_mvp.py`, 10 tests)
 
@@ -19,7 +19,7 @@ Eleven suites (225 tests) run against a real Postgres database, from HTTP entry 
 | `test_me_rejects_expired_token` | `401` for an expired JWT |
 | `test_duplicate_email_violates_db_constraint` | The database unique constraint rejects duplicates |
 
-### Catalog (`tests/test_catalog_mvp.py`, 46 tests)
+### Catalog (`tests/test_catalog_mvp.py`, 55 tests)
 
 | Test | What it verifies |
 | --- | --- |
@@ -52,6 +52,15 @@ Eleven suites (225 tests) run against a real Postgres database, from HTTP entry 
 | `test_list_products_brand_filter_combines_with_key_word_and_catalog` | `brand` combines with `key_word` and `catalog_id` |
 | `test_list_products_brand_filter_applies_to_total` | `total` reflects the brand filter even when `limit` truncates the page |
 | `test_list_products_rejects_overlong_brand` | `brand` over 255 characters returns `422` |
+| `test_list_products_filters_by_min_price` | `min_price` includes products whose cheapest variant price is at or above the bound |
+| `test_list_products_filters_by_max_price` | `max_price` includes products whose cheapest variant price is at or below the bound |
+| `test_list_products_filters_by_price_range` | `min_price` and `max_price` combine as an inclusive range |
+| `test_list_products_price_filter_uses_cheapest_variant` | Multi-variant products filter on `MIN(variant.price)`, not any or max variant |
+| `test_list_products_price_filter_excludes_variantless_products` | Variant-less products stay listed without bounds and are excluded when either bound is set |
+| `test_list_products_min_price_above_max_price_returns_empty_page` | `min_price > max_price` returns `200` with an empty page |
+| `test_list_products_price_filter_applies_to_total` | `total` reflects the price filter even when `limit` truncates the page |
+| `test_list_products_rejects_negative_min_price` | Negative `min_price` returns `422` |
+| `test_list_products_rejects_negative_max_price` | Negative `max_price` returns `422` |
 | `test_get_product_returns_active_product` | Detail by slug returns the product and its variants |
 | `test_get_product_hides_inactive_products` | Draft and archived slugs return `404` (parametrized) |
 | `test_get_product_unknown_slug_returns_404` | Unknown slug returns `404` |
@@ -354,11 +363,11 @@ uv run pytest -q
 Expected:
 
 ```
-........................................................................ [ 32%]
-........................................................................ [ 64%]
-........................................................................ [ 96%]
-.........                                                                [100%]
-225 passed
+........................................................................ [ 30%]
+........................................................................ [ 61%]
+........................................................................ [ 92%]
+..................                                                       [100%]
+234 passed
 ```
 
 ## How the test database works

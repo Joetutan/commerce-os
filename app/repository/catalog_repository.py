@@ -1,7 +1,9 @@
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.sql.selectable import ScalarSelect
 
 from app.models.catalog_model import (
     Product,
@@ -21,6 +23,8 @@ class CatalogRepository:
         catalog_id: UUID | None = None,
         key_word: str | None = None,
         brand: str | None = None,
+        min_price: Decimal | None = None,
+        max_price: Decimal | None = None,
     ) -> tuple[list[Product], int]:
 
         criteria = [Product.status == ProductStatus.ACTIVE]
@@ -50,6 +54,14 @@ class CatalogRepository:
 
         if brand:
             criteria.append(func.lower(Product.brand) == brand.lower())
+
+        if min_price is not None or max_price is not None:
+            lowest_price = self._min_price_subquery()
+
+            if min_price is not None:
+                criteria.append(lowest_price >= min_price)
+            if max_price is not None:
+                criteria.append(lowest_price <= max_price)
 
         statement = (
             select(Product)
@@ -82,3 +94,11 @@ class CatalogRepository:
 
     def _escape_like(self, value: str) -> str:
         return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+    def _min_price_subquery(self) -> ScalarSelect[Decimal]:
+        return (
+            select(func.min(ProductVariant.price))
+            .where(ProductVariant.product_id == Product.id)
+            .correlate(Product)
+            .scalar_subquery()
+        )
