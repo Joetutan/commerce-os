@@ -1,5 +1,6 @@
 """Catalog tests covering the public product and variant workflow."""
 
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import uuid4
 
@@ -51,6 +52,7 @@ def _create_product(
     catalog: Catalog | None = None,
     description: str | None = None,
     with_variant: bool = True,
+    created_at: datetime | None = None,
 ) -> Product:
     """Insert a product with one variant and return it."""
     catalog = catalog or _make_catalog(db_session)
@@ -61,6 +63,7 @@ def _create_product(
         brand=brand,
         status=status,
         description=description,
+        created_at=created_at,
     )
     if with_variant:
         product.variants.append(
@@ -1037,5 +1040,215 @@ def test_list_products_available_filter_applies_to_total(client, db_session) -> 
 
 def test_list_products_rejects_invalid_available(client) -> None:
     response = client.get(PRODUCTS_URL, params={"available": "maybe"})
+
+    assert response.status_code == 422
+
+
+def test_list_products_sorts_by_newest(client, db_session) -> None:
+    _create_product(
+        db_session,
+        slug="oldest",
+        created_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    _create_product(
+        db_session,
+        slug="newest",
+        created_at=datetime(2026, 1, 3, tzinfo=UTC),
+    )
+    _create_product(
+        db_session,
+        slug="middle",
+        created_at=datetime(2026, 1, 2, tzinfo=UTC),
+    )
+
+    response = client.get(PRODUCTS_URL, params={"sort": "newest"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == [
+        "newest",
+        "middle",
+        "oldest",
+    ]
+    assert body["total"] == 3
+
+
+def test_list_products_sorts_price_asc(client, db_session) -> None:
+    wide = _create_product(
+        db_session,
+        slug="wide",
+        name="Wide",
+        price=Decimal("50.00"),
+    )
+    wide.variants.append(
+        ProductVariant(
+            sku="WIDE-2",
+            name="Budget",
+            price=Decimal("10.00"),
+        )
+    )
+    db_session.add(wide)
+    db_session.commit()
+    _create_product(
+        db_session,
+        slug="middle",
+        name="Middle",
+        price=Decimal("20.00"),
+    )
+    _create_product(
+        db_session,
+        slug="expensive",
+        name="Expensive",
+        price=Decimal("30.00"),
+    )
+
+    response = client.get(PRODUCTS_URL, params={"sort": "price_asc"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == [
+        "wide",
+        "middle",
+        "expensive",
+    ]
+    assert body["total"] == 3
+
+
+def test_list_products_sorts_price_desc(client, db_session) -> None:
+    wide = _create_product(
+        db_session,
+        slug="wide",
+        name="Wide",
+        price=Decimal("100.00"),
+    )
+    wide.variants.append(
+        ProductVariant(
+            sku="WIDE-2",
+            name="Budget",
+            price=Decimal("5.00"),
+        )
+    )
+    db_session.add(wide)
+    db_session.commit()
+    _create_product(
+        db_session,
+        slug="low",
+        name="Low",
+        price=Decimal("10.00"),
+    )
+    _create_product(
+        db_session,
+        slug="middle",
+        name="Middle",
+        price=Decimal("20.00"),
+    )
+
+    response = client.get(PRODUCTS_URL, params={"sort": "price_desc"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == [
+        "middle",
+        "low",
+        "wide",
+    ]
+    assert body["total"] == 3
+
+
+def test_list_products_price_sorts_place_variantless_last(client, db_session) -> None:
+    _create_product(
+        db_session,
+        slug="cheap",
+        name="Cheap",
+        price=Decimal("10.00"),
+    )
+    _create_product(
+        db_session,
+        slug="variantless",
+        name="Variantless",
+        with_variant=False,
+    )
+    _create_product(
+        db_session,
+        slug="expensive",
+        name="Expensive",
+        price=Decimal("20.00"),
+    )
+
+    asc = client.get(PRODUCTS_URL, params={"sort": "price_asc"})
+    desc = client.get(PRODUCTS_URL, params={"sort": "price_desc"})
+
+    assert asc.status_code == 200
+    asc_body = asc.json()
+    assert [item["slug"] for item in asc_body["items"]] == [
+        "cheap",
+        "expensive",
+        "variantless",
+    ]
+    assert asc_body["total"] == 3
+
+    assert desc.status_code == 200
+    desc_body = desc.json()
+    assert [item["slug"] for item in desc_body["items"]] == [
+        "expensive",
+        "cheap",
+        "variantless",
+    ]
+    assert desc_body["total"] == 3
+
+
+def test_list_products_defaults_to_name_sort(client, db_session) -> None:
+    _create_product(db_session, slug="zulu", name="Zulu")
+    _create_product(db_session, slug="alpha", name="Alpha")
+    _create_product(db_session, slug="mike", name="Mike")
+
+    response = client.get(PRODUCTS_URL)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == [
+        "alpha",
+        "mike",
+        "zulu",
+    ]
+    assert body["total"] == 3
+
+
+def test_list_products_sort_combines_with_filters(client, db_session) -> None:
+    _create_product(
+        db_session,
+        slug="acme-cheap",
+        name="Acme Cheap",
+        brand="Acme",
+        price=Decimal("5.00"),
+    )
+    _create_product(
+        db_session,
+        slug="acme-expensive",
+        name="Acme Expensive",
+        brand="Acme",
+        price=Decimal("25.00"),
+    )
+    _create_product(
+        db_session,
+        slug="other-brand",
+        name="Other Brand",
+        brand="Other",
+        price=Decimal("1.00"),
+    )
+
+    response = client.get(
+        PRODUCTS_URL,
+        params={"brand": "acme", "sort": "price_desc", "limit": 1},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["acme-expensive"]
+    assert body["total"] == 2
+
+
+def test_list_products_rejects_invalid_sort(client) -> None:
+    response = client.get(PRODUCTS_URL, params={"sort": "cheapest"})
 
     assert response.status_code == 422

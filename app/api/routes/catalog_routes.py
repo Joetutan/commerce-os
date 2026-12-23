@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.configs.db_connection import get_db
+from app.models.catalog_model import ProductSort
 from app.repository.catalog_repository import CatalogRepository
 from app.schemas.catalog_schema import (
     PaginatedProducts,
@@ -31,6 +32,7 @@ def list_products(
     min_price: Annotated[Decimal | None, Query(ge=0)] = None,
     max_price: Annotated[Decimal | None, Query(ge=0)] = None,
     available: Annotated[bool | None, Query()] = None,
+    sort: Annotated[ProductSort, Query()] = ProductSort.NAME,
     service: Annotated[CatalogService, Depends(get_catalog_service)] = ...,
 ) -> PaginatedProducts:
     return service.list_products(
@@ -42,6 +44,7 @@ def list_products(
         min_price=min_price,
         max_price=max_price,
         available=available,
+        sort=sort,
     )
 
 

@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 
+from app.models.catalog_model import ProductSort
 from app.repository.catalog_repository import CatalogRepository
 from app.schemas.catalog_schema import (
     PaginatedProducts,
@@ -25,6 +26,7 @@ class CatalogService:
         min_price: Decimal | None = None,
         max_price: Decimal | None = None,
         available: bool | None = None,
+        sort: ProductSort = ProductSort.NAME,
     ) -> PaginatedProducts:
 
         if key_word is not None:
@@ -42,6 +44,7 @@ class CatalogService:
             min_price=min_price,
             max_price=max_price,
             available=available,
+            sort=sort,
         )
         products = [ProductResponse.model_validate(item) for item in items]
         return PaginatedProducts(

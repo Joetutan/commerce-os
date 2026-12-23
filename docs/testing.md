@@ -2,7 +2,7 @@
 
 ## Current suite
 
-Eleven suites (241 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
+Eleven suites (248 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
 
 ### Auth (`tests/test_auth_mvp.py`, 10 tests)
 
@@ -19,7 +19,7 @@ Eleven suites (241 tests) run against a real Postgres database, from HTTP entry 
 | `test_me_rejects_expired_token` | `401` for an expired JWT |
 | `test_duplicate_email_violates_db_constraint` | The database unique constraint rejects duplicates |
 
-### Catalog (`tests/test_catalog_mvp.py`, 62 tests)
+### Catalog (`tests/test_catalog_mvp.py`, 69 tests)
 
 | Test | What it verifies |
 | --- | --- |
@@ -68,6 +68,13 @@ Eleven suites (241 tests) run against a real Postgres database, from HTTP entry 
 | `test_list_products_available_false_includes_variantless_products` | Variant-less products are unavailable: excluded by `true`, included by `false` |
 | `test_list_products_available_filter_applies_to_total` | `total` reflects the availability filter even when `limit` truncates the page |
 | `test_list_products_rejects_invalid_available` | Non-boolean `available` returns `422` |
+| `test_list_products_sorts_by_newest` | `sort=newest` orders by explicit `created_at` descending |
+| `test_list_products_sorts_price_asc` | `sort=price_asc` orders by `MIN(variant.price)` ascending, including multi-variant products |
+| `test_list_products_sorts_price_desc` | `sort=price_desc` orders by `MIN(variant.price)` descending, including multi-variant products |
+| `test_list_products_price_sorts_place_variantless_last` | Variant-less products sort last in both price directions (`NULLS LAST`) |
+| `test_list_products_defaults_to_name_sort` | Omitting `sort` keeps name ordering |
+| `test_list_products_sort_combines_with_filters` | `sort` combines with filters and `limit`; `total` remains the filtered count |
+| `test_list_products_rejects_invalid_sort` | Invalid `sort` returns `422` |
 | `test_get_product_returns_active_product` | Detail by slug returns the product and its variants |
 | `test_get_product_hides_inactive_products` | Draft and archived slugs return `404` (parametrized) |
 | `test_get_product_unknown_slug_returns_404` | Unknown slug returns `404` |
@@ -371,10 +378,10 @@ Expected:
 
 ```
 ........................................................................ [ 29%]
-........................................................................ [ 59%]
-........................................................................ [ 89%]
-.........................                                                [100%]
-241 passed
+........................................................................ [ 58%]
+........................................................................ [ 87%]
+................................                                         [100%]
+248 passed
 ```
 
 ## How the test database works

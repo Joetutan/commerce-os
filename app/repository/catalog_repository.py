@@ -1,12 +1,13 @@
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import ColumnElement, exists, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.sql.selectable import Exists, ScalarSelect
 
 from app.models.catalog_model import (
     Product,
+    ProductSort,
     ProductStatus,
     ProductVariant,
 )
@@ -27,6 +28,7 @@ class CatalogRepository:
         min_price: Decimal | None = None,
         max_price: Decimal | None = None,
         available: bool | None = None,
+        sort: ProductSort = ProductSort.NAME,
     ) -> tuple[list[Product], int]:
 
         criteria = [Product.status == ProductStatus.ACTIVE]
@@ -71,7 +73,7 @@ class CatalogRepository:
         statement = (
             select(Product)
             .where(*criteria)
-            .order_by(Product.name, Product.id)
+            .order_by(*self._sort_order_by(sort))
             .limit(limit)
             .offset(offset)
         )
@@ -120,3 +122,20 @@ class CatalogRepository:
                 ),
             )
         )
+
+    def _sort_order_by(self, sort: ProductSort) -> tuple[ColumnElement[object], ...]:
+        if sort == ProductSort.NEWEST:
+            return (Product.created_at.desc(), Product.id.desc())
+        if sort == ProductSort.PRICE_ASC:
+            return (
+                self._min_price_subquery().asc().nulls_last(),
+                Product.name,
+                Product.id,
+            )
+        if sort == ProductSort.PRICE_DESC:
+            return (
+                self._min_price_subquery().desc().nulls_last(),
+                Product.name,
+                Product.id,
+            )
+        return (Product.name, Product.id)

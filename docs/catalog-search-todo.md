@@ -331,14 +331,18 @@ Detailed breakdown in [`catalog-search-phase6-todo.md`](catalog-search-phase6-to
 
 ### Phase 7: sorting
 
-- [ ] Add the `sort` query param (`ProductSort`, default `name`) to the route and
+Detailed breakdown in [`catalog-search-phase7-todo.md`](catalog-search-phase7-todo.md)
+(minor phases 7.1–7.3, with code, tests, and acceptance per step).
+
+- [x] Add the `sort` query param (`ProductSort`, default `name`) to the route and
       thread it through the service and repository.
-- [ ] Add the sort mapping, including the min-price subquery for the price modes.
-- [ ] Use explicit `NULLS LAST` on both price directions.
-- [ ] Append `products.id` as the final tiebreak in every mode.
-- [ ] Tests: `newest` ordering (set `created_at` explicitly); `price_asc`;
+- [x] Add the sort mapping, including the min-price subquery for the price modes.
+- [x] Use explicit `NULLS LAST` on both price directions.
+- [x] Append `products.id` as the final tiebreak in every mode.
+- [x] Tests: `newest` ordering (set `created_at` explicitly); `price_asc`;
       `price_desc`; a variant-less product sorts last in both price modes;
-      `name` remains the default; `sort` combines with filters.
+      `name` remains the default; `sort` combines with filters; invalid `sort`
+      returns `422`.
 
 `func.now()` is the transaction timestamp, so `newest` tests must set
 `created_at` explicitly or same-transaction rows will tie.
