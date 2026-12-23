@@ -48,6 +48,7 @@ def _create_product(
     sku: str | None = None,
     price: Decimal = Decimal("9.99"),
     catalog: Catalog | None = None,
+    description: str | None = None,
 ) -> Product:
     """Insert a product with one variant and return it."""
     catalog = catalog or _make_catalog(db_session)
@@ -57,6 +58,7 @@ def _create_product(
         name=name or slug.replace("-", " ").title(),
         brand=brand,
         status=status,
+        description=description,
     )
     product.variants.append(
         ProductVariant(
@@ -397,5 +399,202 @@ def test_list_products_unknown_catalog_returns_empty_page(client, db_session) ->
 
 def test_list_products_rejects_invalid_catalog_id(client) -> None:
     response = client.get(PRODUCTS_URL, params={"catalog_id": "not-a-uuid"})
+
+    assert response.status_code == 422
+
+
+def test_search_matches_product_name(client, db_session) -> None:
+    _create_product(
+        db_session,
+        slug="mystery-item",
+        name="Classic Tee",
+        sku="SKU-1",
+    )
+
+    response = client.get(PRODUCTS_URL, params={"key_word": "classic"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["mystery-item"]
+
+
+def test_search_matches_product_slug(client, db_session) -> None:
+    _create_product(
+        db_session,
+        slug="classic-tee",
+        name="Mystery Item",
+        sku="SKU-1",
+    )
+
+    response = client.get(PRODUCTS_URL, params={"key_word": "classic"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["classic-tee"]
+
+
+def test_search_matches_brand(client, db_session) -> None:
+    _create_product(
+        db_session,
+        slug="plain-item",
+        name="Plain Item",
+        brand="Northwind",
+        sku="SKU-1",
+    )
+
+    response = client.get(PRODUCTS_URL, params={"key_word": "north"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["plain-item"]
+
+
+def test_search_matches_description(client, db_session) -> None:
+    _create_product(
+        db_session,
+        slug="plain-item",
+        name="Plain Item",
+        description="Soft cotton crew neck",
+        sku="SKU-1",
+    )
+
+    response = client.get(PRODUCTS_URL, params={"key_word": "cotton"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["plain-item"]
+
+
+def test_search_matches_variant_sku(client, db_session) -> None:
+    _create_product(
+        db_session,
+        slug="plain-item",
+        name="Plain Item",
+        sku="UNIQUE-SKU-9",
+    )
+
+    response = client.get(PRODUCTS_URL, params={"key_word": "sku-9"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["plain-item"]
+
+
+def test_search_matches_variant_name(client, db_session) -> None:
+    _create_product(
+        db_session,
+        slug="plain-item",
+        name="Plain Item",
+        sku="SKU-1",
+    )
+
+    response = client.get(PRODUCTS_URL, params={"key_word": "default"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["plain-item"]
+
+
+def test_search_is_case_insensitive(client, db_session) -> None:
+    _create_product(
+        db_session,
+        slug="mystery-item",
+        name="Classic Tee",
+        sku="SKU-1",
+    )
+
+    response = client.get(PRODUCTS_URL, params={"key_word": "cLaSsIc"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["mystery-item"]
+
+
+def test_search_treats_like_wildcards_literally(client, db_session) -> None:
+    _create_product(db_session, slug="pct-cotton", name="100% Cotton", sku="SKU-1")
+    _create_product(db_session, slug="underscore-shirt", name="Blue_Shirt", sku="SKU-2")
+    _create_product(db_session, slug="plain-tee", name="Plain Tee", sku="SKU-3")
+
+    percent_response = client.get(PRODUCTS_URL, params={"key_word": "%"})
+    assert percent_response.status_code == 200
+    assert [item["slug"] for item in percent_response.json()["items"]] == ["pct-cotton"]
+
+    underscore_response = client.get(PRODUCTS_URL, params={"key_word": "_"})
+    assert underscore_response.status_code == 200
+    assert [item["slug"] for item in underscore_response.json()["items"]] == [
+        "underscore-shirt"
+    ]
+
+
+def test_search_trims_and_ignores_empty_key_word(client, db_session) -> None:
+    _create_product(db_session, slug="classic-tee", name="Classic Tee", sku="SKU-1")
+    _create_product(db_session, slug="plain-cap", name="Plain Cap", sku="SKU-2")
+
+    trimmed = client.get(PRODUCTS_URL, params={"key_word": "  classic  "})
+    assert trimmed.status_code == 200
+    assert [item["slug"] for item in trimmed.json()["items"]] == ["classic-tee"]
+
+    empty = client.get(PRODUCTS_URL, params={"key_word": "   "})
+    assert empty.status_code == 200
+    assert [item["slug"] for item in empty.json()["items"]] == [
+        "classic-tee",
+        "plain-cap",
+    ]
+    assert empty.json()["total"] == 2
+
+
+def test_search_keeps_inactive_products_hidden(client, db_session) -> None:
+    _create_product(db_session, slug="visible-tee", name="Visible Tee", sku="SKU-1")
+    _create_product(
+        db_session,
+        slug="hidden-tee",
+        name="Hidden Tee",
+        status=ProductStatus.DRAFT,
+        sku="SKU-2",
+    )
+
+    hidden = client.get(PRODUCTS_URL, params={"key_word": "hidden"})
+    assert hidden.status_code == 200
+    assert hidden.json()["items"] == []
+    assert hidden.json()["total"] == 0
+
+    tee = client.get(PRODUCTS_URL, params={"key_word": "tee"})
+    assert tee.status_code == 200
+    assert [item["slug"] for item in tee.json()["items"]] == ["visible-tee"]
+    assert tee.json()["total"] == 1
+
+
+def test_search_no_match_returns_empty_page(client, db_session) -> None:
+    _create_product(db_session, slug="classic-tee", name="Classic Tee", sku="SKU-1")
+
+    response = client.get(PRODUCTS_URL, params={"key_word": "zzz"})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "items": [],
+        "total": 0,
+        "limit": 20,
+        "offset": 0,
+    }
+
+
+def test_search_total_reflects_filter(client, db_session) -> None:
+    _create_product(db_session, slug="classic-tee", name="Classic Tee", sku="SKU-1")
+    _create_product(db_session, slug="plain-cap", name="Plain Cap", sku="SKU-2")
+    _create_product(db_session, slug="classic-cap", name="Classic Cap", sku="SKU-3")
+
+    response = client.get(PRODUCTS_URL, params={"key_word": "classic"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == [
+        "classic-cap",
+        "classic-tee",
+    ]
+    assert body["total"] == 2
+
+
+def test_search_rejects_overlong_key_word(client) -> None:
+    response = client.get(PRODUCTS_URL, params={"key_word": "x" * 201})
 
     assert response.status_code == 422

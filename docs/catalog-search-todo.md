@@ -15,7 +15,7 @@ rules reused here, see [`inventory-todo.md`](inventory-todo.md).
 
 ## Scope
 
-In: a required `brand` field on products, `search_term` search, `brand` filter,
+In: a required `brand` field on products, `key_word` search, `brand` filter,
 `min_price` / `max_price`, `available`, `catalog_id` scoping, and `sort`
 (`name`, `newest`, `price_asc`, `price_desc`).
 
@@ -31,7 +31,7 @@ One migration is required (`products.brand`). No index changes.
 
 | Param | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `search_term` | `str`, max 200 | none | Case-insensitive substring search |
+| `key_word` | `str`, max 200 | none | Case-insensitive substring search |
 | `brand` | `str`, max 255 | none | Case-insensitive exact brand match |
 | `catalog_id` | `UUID` | none | Restrict to one catalog |
 | `min_price` | `Decimal >= 0` | none | Lower bound on the product's price |
@@ -41,7 +41,7 @@ One migration is required (`products.brand`). No index changes.
 | `limit` / `offset` | `int` | `20` / `0` | Unchanged |
 
 Invalid `sort`, a non-UUID `catalog_id`, a negative price, or an overlong
-`search_term`/`brand` returns `422` through normal FastAPI validation. An
+`key_word`/`brand` returns `422` through normal FastAPI validation. An
 invalid `sort` matches the existing `?status=foo` behavior.
 
 Each param is added end-to-end in its own phase (see [Phases](#phases)); the
@@ -76,7 +76,7 @@ supported direction.
 
 ### Search
 
-`search_term` is trimmed; an empty value means no filter. A product matches
+`key_word` is trimmed; an empty value means no filter. A product matches
 when the term appears in any of:
 
 - `products.name`
@@ -100,7 +100,7 @@ lower(products.brand) = lower(:brand)
 ```
 
 No wildcard escaping is needed because this is equality, not `ILIKE`. `brand` is
-independent of `search_term`: `?search_term=tee&brand=Acme` requires both.
+independent of `key_word`: `?key_word=tee&brand=Acme` requires both.
 
 ### Price
 
@@ -270,17 +270,21 @@ Acceptance: price filters in later phases can be reasoned about per currency.
 
 ### Phase 3: search
 
-- [ ] Add the `search_term` query param (`max_length=200`) to the route and
+Detailed breakdown in [`catalog-search-phase3-todo.md`](catalog-search-phase3-todo.md)
+(minor phases 3.1–3.3, with code, tests, and acceptance per step).
+
+- [x] Add the `key_word` query param (`max_length=200`) to the route and
       thread it through the service and repository.
-- [ ] Add an `_escape_like(term)` helper for `\`, `%`, `_`.
-- [ ] Build the product-field predicate: name, slug, brand,
+- [x] Add an `_escape_like(term)` helper for `\`, `%`, `_`.
+- [x] Build the product-field predicate: name, slug, brand,
       `coalesce(description, '')`.
-- [ ] Build the variant `EXISTS` predicate for `sku` and `name`.
-- [ ] Trim `search_term`; treat empty as no filter; cap at 200 chars at the route.
-- [ ] Tests: match by name; match by brand; match by description; match by
-      variant SKU; match by variant name; case-insensitivity; a literal `%` and
-      `_` do not act as wildcards; inactive products stay hidden; no match
-      returns an empty page; `total` reflects the search.
+- [x] Build the variant `EXISTS` predicate for `sku` and `name`.
+- [x] Trim `key_word`; treat empty as no filter; cap at 200 chars at the route.
+- [x] Tests: match by name; match by slug; match by brand; match by description;
+      match by variant SKU; match by variant name; case-insensitivity; a literal
+      `%` and `_` do not act as wildcards; trimming and empty input; inactive
+      products stay hidden; no match returns an empty page; `total` reflects
+      the search; overlong `key_word` returns `422`.
 
 ### Phase 4: brand filter
 
@@ -289,7 +293,7 @@ Acceptance: price filters in later phases can be reasoned about per currency.
 - [ ] Trim `brand`; treat empty as no filter.
 - [ ] Filter `func.lower(Product.brand) == brand.lower()` on both page and count.
 - [ ] Tests: exact match; case-insensitive match; partial brand does not match;
-      empty `brand` is ignored; combined with `search_term` and other filters; `total`
+      empty `brand` is ignored; combined with `key_word` and other filters; `total`
       reflects the filter.
 
 ### Phase 5: price filter
@@ -366,7 +370,7 @@ Not committed. Sketch only, so the shape can be decided later.
 | D8 | Indexing | None now; `pg_trgm` deferred |
 | D9 | Migration | One migration: `products.brand` (add, backfill, `NOT NULL`) |
 | D10 | Brand storage | Required `String(255) NOT NULL` on `Product`; not a separate table |
-| D11 | Brand filter | `?brand=` exact, case-insensitive, trimmed; `search_term` also matches brand substring |
+| D11 | Brand filter | `?brand=` exact, case-insensitive, trimmed; `key_word` also matches brand substring |
 | D12 | Brand backfill | Existing rows get `'Unbranded'` (see open question 1) |
 
 ## Open questions
@@ -374,7 +378,7 @@ Not committed. Sketch only, so the shape can be decided later.
 1. **Brand backfill** — `'Unbranded'` (current plan), another placeholder, or
    manual cleanup of existing dev rows before setting `NOT NULL`.
 2. **Unknown `catalog_id`** — `200` with an empty page (filter-style, consistent
-   with `search_term`) or `404` (resource-style). Current plan: empty page.
+   with `key_word`) or `404` (resource-style). Current plan: empty page.
 3. **`min_price > max_price`** — empty page (current plan) or `422` as a
    contradictory request.
 4. **JSONB attribute filters** — promote optional phase 9, and if so, which

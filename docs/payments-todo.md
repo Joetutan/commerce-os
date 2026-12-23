@@ -290,7 +290,7 @@ Work in vertical slices. Each slice adds only the route, service, and repository
 
 ## Tests
 
-The suite is 205 tests. Payments coverage:
+The suite is 218 tests. Payments coverage:
 
 - `tests/test_payments_phase0.py` (14) — settings, DI, fake and Stripe adapters, minor units.
 - `tests/test_payment_session.py` (22) — auth, owner scoping, create/reuse, non-payable orders, provider failure and retry, stale/incomplete/processing attempts, concurrency.

@@ -25,9 +25,12 @@ def list_products(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
     catalog_id: Annotated[UUID | None, Query()] = None,
+    key_word: Annotated[str | None, Query(max_length=200)] = None,
     service: Annotated[CatalogService, Depends(get_catalog_service)] = ...,
 ) -> PaginatedProducts:
-    return service.list_products(limit=limit, offset=offset, catalog_id=catalog_id)
+    return service.list_products(
+        limit=limit, offset=offset, catalog_id=catalog_id, key_word=key_word
+    )
 
 
 @router.get("/product/{slug}", response_model=ProductResponse)

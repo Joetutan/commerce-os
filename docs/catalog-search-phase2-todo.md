@@ -28,7 +28,7 @@ After Phase 2:
 
 ## Non-goals
 
-- `search_term`, `brand`, `min_price`, `max_price`, `available`, or `sort`
+- `key_word`, `brand`, `min_price`, `max_price`, `available`, or `sort`
   query params (Phases 3–7).
 - A `currency` query param.
 - A `404` response for an unknown `catalog_id`; this is a list filter, not a
@@ -41,7 +41,7 @@ After Phase 2:
 
 | Minor phase | Scope | State |
 | --- | --- | --- |
-| 2.1 | Route, service, and repository `catalog_id` wiring | Open |
+| 2.1 | Route, service, and repository `catalog_id` wiring | Done |
 | 2.2 | Catalog scoping tests | Done |
 | 2.3 | Docs sync and full verification | Done |
 
@@ -315,7 +315,7 @@ Done when:
 
 ## Handoff to Phase 3
 
-Phase 3 adds `search_term` end-to-end. It appends product-field and variant
+Phase 3 adds `key_word` end-to-end. It appends product-field and variant
 `EXISTS` predicates to the existing `criteria` list and query param thread; it
 does not need to change the Phase 2 `catalog_id` path or the pagination/count
 shape.

@@ -2,7 +2,7 @@
 
 ## Current suite
 
-Eleven suites (205 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
+Eleven suites (218 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
 
 ### Auth (`tests/test_auth_mvp.py`, 10 tests)
 
@@ -19,7 +19,7 @@ Eleven suites (205 tests) run against a real Postgres database, from HTTP entry 
 | `test_me_rejects_expired_token` | `401` for an expired JWT |
 | `test_duplicate_email_violates_db_constraint` | The database unique constraint rejects duplicates |
 
-### Catalog (`tests/test_catalog_mvp.py`, 26 tests)
+### Catalog (`tests/test_catalog_mvp.py`, 39 tests)
 
 | Test | What it verifies |
 | --- | --- |
@@ -32,6 +32,19 @@ Eleven suites (205 tests) run against a real Postgres database, from HTTP entry 
 | `test_list_products_catalog_filter_keeps_inactive_hidden` | Catalog scoping still excludes draft and archived products |
 | `test_list_products_unknown_catalog_returns_empty_page` | Unknown `catalog_id` returns `200` with an empty page |
 | `test_list_products_rejects_invalid_catalog_id` | Non-UUID `catalog_id` returns `422` |
+| `test_search_matches_product_name` | `key_word` matches a product name |
+| `test_search_matches_product_slug` | `key_word` matches a product slug |
+| `test_search_matches_brand` | `key_word` matches a brand substring |
+| `test_search_matches_description` | `key_word` matches the product description |
+| `test_search_matches_variant_sku` | `key_word` matches a variant SKU |
+| `test_search_matches_variant_name` | `key_word` matches a variant name |
+| `test_search_is_case_insensitive` | `key_word` matching is case-insensitive |
+| `test_search_treats_like_wildcards_literally` | `%` and `_` in `key_word` match literal characters, not wildcards |
+| `test_search_trims_and_ignores_empty_key_word` | Padded `key_word` is trimmed; whitespace-only applies no filter |
+| `test_search_keeps_inactive_products_hidden` | Matching draft products stay excluded |
+| `test_search_no_match_returns_empty_page` | A non-matching `key_word` returns `200` with an empty page |
+| `test_search_total_reflects_filter` | `total` reflects the search filter |
+| `test_search_rejects_overlong_key_word` | `key_word` over 200 characters returns `422` |
 | `test_get_product_returns_active_product` | Detail by slug returns the product and its variants |
 | `test_get_product_hides_inactive_products` | Draft and archived slugs return `404` (parametrized) |
 | `test_get_product_unknown_slug_returns_404` | Unknown slug returns `404` |
@@ -334,10 +347,11 @@ uv run pytest -q
 Expected:
 
 ```
-........................................................................ [ 35%]
-........................................................................ [ 70%]
-.............................................................            [100%]
-205 passed
+........................................................................ [ 33%]
+........................................................................ [ 66%]
+........................................................................ [ 99%]
+..                                                                       [100%]
+218 passed
 ```
 
 ## How the test database works

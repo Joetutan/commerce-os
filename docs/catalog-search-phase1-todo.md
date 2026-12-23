@@ -27,7 +27,7 @@ After Phase 1:
 
 ## Non-goals
 
-- `brand` as a query param or `search_term` field (Phases 3–4).
+- `brand` as a query param or `key_word` field (Phases 3–4).
 - A separate `Brand` table or admin CRUD.
 - Brand on cart or order snapshots.
 - Rejecting explicit `null` for other non-nullable update fields (existing
