@@ -124,55 +124,48 @@ def _escape_like(value: str) -> str:
 In `get_active_products`:
 
 ```python
-    def get_active_products(
-        self,
-        limit: int,
-        offset: int,
-        catalog_id: UUID | None = None,
-        key_word: str | None = None,
-    ) -> tuple[list[Product], int]:
-        criteria = [Product.status == ProductStatus.ACTIVE]
-        if catalog_id is not None:
-            criteria.append(Product.catalog_id == catalog_id)
-        if key_word:
-            pattern = f"%{_escape_like(key_word)}%"
-            criteria.append(
-                or_(
-                    Product.name.ilike(pattern, escape="\\"),
-                    Product.slug.ilike(pattern, escape="\\"),
-                    Product.brand.ilike(pattern, escape="\\"),
-                    func.coalesce(Product.description, "").ilike(
-                        pattern, escape="\\"
-                    ),
-                    exists(
-                        select(ProductVariant.id).where(
-                            ProductVariant.product_id == Product.id,
-                            or_(
-                                ProductVariant.sku.ilike(
-                                    pattern, escape="\\"
-                                ),
-                                ProductVariant.name.ilike(
-                                    pattern, escape="\\"
-                                ),
-                            ),
-                        )
-                    ),
-                )
+def get_active_products(
+    self,
+    limit: int,
+    offset: int,
+    catalog_id: UUID | None = None,
+    key_word: str | None = None,
+) -> tuple[list[Product], int]:
+    criteria = [Product.status == ProductStatus.ACTIVE]
+    if catalog_id is not None:
+        criteria.append(Product.catalog_id == catalog_id)
+    if key_word:
+        pattern = f"%{_escape_like(key_word)}%"
+        criteria.append(
+            or_(
+                Product.name.ilike(pattern, escape="\\"),
+                Product.slug.ilike(pattern, escape="\\"),
+                Product.brand.ilike(pattern, escape="\\"),
+                func.coalesce(Product.description, "").ilike(pattern, escape="\\"),
+                exists(
+                    select(ProductVariant.id).where(
+                        ProductVariant.product_id == Product.id,
+                        or_(
+                            ProductVariant.sku.ilike(pattern, escape="\\"),
+                            ProductVariant.name.ilike(pattern, escape="\\"),
+                        ),
+                    )
+                ),
             )
+        )
 
-        statement = (
-            select(Product)
-            .where(*criteria)
-            .order_by(Product.name, Product.id)
-            .limit(limit)
-            .offset(offset)
-        )
-        items = list(self.db.scalars(statement).all())
-        total = (
-            self.db.scalar(select(func.count()).select_from(Product).where(*criteria))
-            or 0
-        )
-        return items, total
+    statement = (
+        select(Product)
+        .where(*criteria)
+        .order_by(Product.name, Product.id)
+        .limit(limit)
+        .offset(offset)
+    )
+    items = list(self.db.scalars(statement).all())
+    total = (
+        self.db.scalar(select(func.count()).select_from(Product).where(*criteria)) or 0
+    )
+    return items, total
 ```
 
 Notes:
@@ -318,21 +311,13 @@ def test_search_is_case_insensitive(client, db_session) -> None:
 
 
 def test_search_treats_like_wildcards_literally(client, db_session) -> None:
-    _create_product(
-        db_session, slug="pct-cotton", name="100% Cotton", sku="SKU-1"
-    )
-    _create_product(
-        db_session, slug="underscore-shirt", name="Blue_Shirt", sku="SKU-2"
-    )
-    _create_product(
-        db_session, slug="plain-tee", name="Plain Tee", sku="SKU-3"
-    )
+    _create_product(db_session, slug="pct-cotton", name="100% Cotton", sku="SKU-1")
+    _create_product(db_session, slug="underscore-shirt", name="Blue_Shirt", sku="SKU-2")
+    _create_product(db_session, slug="plain-tee", name="Plain Tee", sku="SKU-3")
 
     percent_response = client.get(PRODUCTS_URL, params={"key_word": "%"})
     assert percent_response.status_code == 200
-    assert [item["slug"] for item in percent_response.json()["items"]] == [
-        "pct-cotton"
-    ]
+    assert [item["slug"] for item in percent_response.json()["items"]] == ["pct-cotton"]
 
     underscore_response = client.get(PRODUCTS_URL, params={"key_word": "_"})
     assert underscore_response.status_code == 200
@@ -342,18 +327,12 @@ def test_search_treats_like_wildcards_literally(client, db_session) -> None:
 
 
 def test_search_trims_and_ignores_empty_key_word(client, db_session) -> None:
-    _create_product(
-        db_session, slug="classic-tee", name="Classic Tee", sku="SKU-1"
-    )
-    _create_product(
-        db_session, slug="plain-cap", name="Plain Cap", sku="SKU-2"
-    )
+    _create_product(db_session, slug="classic-tee", name="Classic Tee", sku="SKU-1")
+    _create_product(db_session, slug="plain-cap", name="Plain Cap", sku="SKU-2")
 
     trimmed = client.get(PRODUCTS_URL, params={"key_word": "  classic  "})
     assert trimmed.status_code == 200
-    assert [item["slug"] for item in trimmed.json()["items"]] == [
-        "classic-tee"
-    ]
+    assert [item["slug"] for item in trimmed.json()["items"]] == ["classic-tee"]
 
     empty = client.get(PRODUCTS_URL, params={"key_word": "   "})
     assert empty.status_code == 200
@@ -365,9 +344,7 @@ def test_search_trims_and_ignores_empty_key_word(client, db_session) -> None:
 
 
 def test_search_keeps_inactive_products_hidden(client, db_session) -> None:
-    _create_product(
-        db_session, slug="visible-tee", name="Visible Tee", sku="SKU-1"
-    )
+    _create_product(db_session, slug="visible-tee", name="Visible Tee", sku="SKU-1")
     _create_product(
         db_session,
         slug="hidden-tee",
@@ -388,9 +365,7 @@ def test_search_keeps_inactive_products_hidden(client, db_session) -> None:
 
 
 def test_search_no_match_returns_empty_page(client, db_session) -> None:
-    _create_product(
-        db_session, slug="classic-tee", name="Classic Tee", sku="SKU-1"
-    )
+    _create_product(db_session, slug="classic-tee", name="Classic Tee", sku="SKU-1")
 
     response = client.get(PRODUCTS_URL, params={"key_word": "zzz"})
 
@@ -404,9 +379,7 @@ def test_search_no_match_returns_empty_page(client, db_session) -> None:
 
 
 def test_search_total_reflects_filter(client, db_session) -> None:
-    _create_product(
-        db_session, slug="classic-tee", name="Classic Tee", sku="SKU-1"
-    )
+    _create_product(db_session, slug="classic-tee", name="Classic Tee", sku="SKU-1")
     _create_product(db_session, slug="plain-cap", name="Plain Cap", sku="SKU-2")
     _create_product(db_session, slug="classic-cap", name="Classic Cap", sku="SKU-3")
 

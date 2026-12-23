@@ -26,10 +26,15 @@ def list_products(
     offset: Annotated[int, Query(ge=0)] = 0,
     catalog_id: Annotated[UUID | None, Query()] = None,
     key_word: Annotated[str | None, Query(max_length=200)] = None,
+    brand: Annotated[str | None, Query(max_length=255)] = None,
     service: Annotated[CatalogService, Depends(get_catalog_service)] = ...,
 ) -> PaginatedProducts:
     return service.list_products(
-        limit=limit, offset=offset, catalog_id=catalog_id, key_word=key_word
+        limit=limit,
+        offset=offset,
+        catalog_id=catalog_id,
+        key_word=key_word,
+        brand=brand,
     )
 
 

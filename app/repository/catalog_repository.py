@@ -20,6 +20,7 @@ class CatalogRepository:
         offset: int,
         catalog_id: UUID | None = None,
         key_word: str | None = None,
+        brand: str | None = None,
     ) -> tuple[list[Product], int]:
 
         criteria = [Product.status == ProductStatus.ACTIVE]
@@ -46,6 +47,9 @@ class CatalogRepository:
                     ),
                 )
             )
+
+        if brand:
+            criteria.append(func.lower(Product.brand) == brand.lower())
 
         statement = (
             select(Product)

@@ -20,16 +20,21 @@ class CatalogService:
         offset: int,
         catalog_id: UUID | None = None,
         key_word: str | None = None,
+        brand: str | None = None,
     ) -> PaginatedProducts:
 
         if key_word is not None:
             key_word = key_word.strip() or None
+
+        if brand is not None:
+            brand = brand.strip() or None
 
         items, total = self.repository.get_active_products(
             limit=limit,
             offset=offset,
             catalog_id=catalog_id,
             key_word=key_word,
+            brand=brand,
         )
         products = [ProductResponse.model_validate(item) for item in items]
         return PaginatedProducts(

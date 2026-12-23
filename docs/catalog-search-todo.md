@@ -288,13 +288,16 @@ Detailed breakdown in [`catalog-search-phase3-todo.md`](catalog-search-phase3-to
 
 ### Phase 4: brand filter
 
-- [ ] Add the `brand` query param (`max_length=255`) to the route and thread it
+Detailed breakdown in [`catalog-search-phase4-todo.md`](catalog-search-phase4-todo.md)
+(minor phases 4.1–4.3, with code, tests, and acceptance per step).
+
+- [x] Add the `brand` query param (`max_length=255`) to the route and thread it
       through the service and repository.
-- [ ] Trim `brand`; treat empty as no filter.
-- [ ] Filter `func.lower(Product.brand) == brand.lower()` on both page and count.
-- [ ] Tests: exact match; case-insensitive match; partial brand does not match;
-      empty `brand` is ignored; combined with `key_word` and other filters; `total`
-      reflects the filter.
+- [x] Trim `brand`; treat empty as no filter.
+- [x] Filter `func.lower(Product.brand) == brand.lower()` on both page and count.
+- [x] Tests: exact match; case-insensitive match; partial brand does not match;
+      empty `brand` is ignored; combined with `key_word` and `catalog_id`; `total`
+      reflects the filter; overlong `brand` returns `422`.
 
 ### Phase 5: price filter
 

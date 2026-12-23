@@ -62,6 +62,7 @@ from uuid import UUID
 
 # ...
 
+
 @router.get("/products", response_model=PaginatedProducts)
 def list_products(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
@@ -69,9 +70,7 @@ def list_products(
     catalog_id: Annotated[UUID | None, Query()] = None,
     service: Annotated[CatalogService, Depends(get_catalog_service)] = ...,
 ) -> PaginatedProducts:
-    return service.list_products(
-        limit=limit, offset=offset, catalog_id=catalog_id
-    )
+    return service.list_products(limit=limit, offset=offset, catalog_id=catalog_id)
 ```
 
 ### Service
@@ -171,9 +170,7 @@ def test_list_products_filters_by_catalog(client, db_session) -> None:
     _create_product(db_session, slug="us-tee", catalog=us_catalog)
     _create_product(db_session, slug="eu-tee", catalog=eu_catalog)
 
-    response = client.get(
-        PRODUCTS_URL, params={"catalog_id": str(us_catalog.id)}
-    )
+    response = client.get(PRODUCTS_URL, params={"catalog_id": str(us_catalog.id)})
 
     assert response.status_code == 200
     body = response.json()
@@ -188,9 +185,7 @@ def test_list_products_catalog_filter_applies_to_total(client, db_session) -> No
         _create_product(db_session, slug=slug, catalog=us_catalog)
     _create_product(db_session, slug="eu-charlie", catalog=eu_catalog)
 
-    response = client.get(
-        PRODUCTS_URL, params={"catalog_id": str(us_catalog.id)}
-    )
+    response = client.get(PRODUCTS_URL, params={"catalog_id": str(us_catalog.id)})
 
     assert response.status_code == 200
     body = response.json()
@@ -218,9 +213,7 @@ def test_list_products_catalog_filter_paginates(client, db_session) -> None:
     assert body["offset"] == 1
 
 
-def test_list_products_catalog_filter_keeps_inactive_hidden(
-    client, db_session
-) -> None:
+def test_list_products_catalog_filter_keeps_inactive_hidden(client, db_session) -> None:
     catalog = _make_catalog(db_session, slug="us-store")
     _create_product(db_session, slug="active-tee", catalog=catalog)
     _create_product(
@@ -230,9 +223,7 @@ def test_list_products_catalog_filter_keeps_inactive_hidden(
         catalog=catalog,
     )
 
-    response = client.get(
-        PRODUCTS_URL, params={"catalog_id": str(catalog.id)}
-    )
+    response = client.get(PRODUCTS_URL, params={"catalog_id": str(catalog.id)})
 
     assert response.status_code == 200
     body = response.json()
@@ -240,9 +231,7 @@ def test_list_products_catalog_filter_keeps_inactive_hidden(
     assert body["total"] == 1
 
 
-def test_list_products_unknown_catalog_returns_empty_page(
-    client, db_session
-) -> None:
+def test_list_products_unknown_catalog_returns_empty_page(client, db_session) -> None:
     catalog = _make_catalog(db_session, slug="us-store")
     _create_product(db_session, slug="active-tee", catalog=catalog)
 

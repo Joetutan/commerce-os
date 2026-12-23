@@ -598,3 +598,143 @@ def test_search_rejects_overlong_key_word(client) -> None:
     response = client.get(PRODUCTS_URL, params={"key_word": "x" * 201})
 
     assert response.status_code == 422
+
+
+def test_list_products_filters_by_brand(client, db_session) -> None:
+    _create_product(db_session, slug="acme-tee", brand="Acme")
+    _create_product(db_session, slug="globex-cap", brand="Globex")
+
+    response = client.get(PRODUCTS_URL, params={"brand": "Acme"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["acme-tee"]
+    assert body["total"] == 1
+
+
+def test_list_products_brand_filter_is_case_insensitive(client, db_session) -> None:
+    _create_product(db_session, slug="acme-tee", brand="Acme")
+    _create_product(db_session, slug="globex-cap", brand="Globex")
+
+    response = client.get(PRODUCTS_URL, params={"brand": "aCmE"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["acme-tee"]
+    assert body["total"] == 1
+
+
+def test_list_products_brand_filter_requires_exact_match(client, db_session) -> None:
+    _create_product(db_session, slug="acme-tee", brand="Acme")
+    _create_product(db_session, slug="acme-labs-tee", brand="Acme Labs")
+
+    superstring = client.get(PRODUCTS_URL, params={"brand": "Acme"})
+
+    assert superstring.status_code == 200
+    assert [item["slug"] for item in superstring.json()["items"]] == ["acme-tee"]
+    assert superstring.json()["total"] == 1
+
+    partial = client.get(PRODUCTS_URL, params={"brand": "Acm"})
+
+    assert partial.status_code == 200
+    assert partial.json() == {
+        "items": [],
+        "total": 0,
+        "limit": 20,
+        "offset": 0,
+    }
+
+
+def test_list_products_brand_filter_trims_and_ignores_empty(client, db_session) -> None:
+    _create_product(db_session, slug="acme-tee", brand="Acme")
+    _create_product(db_session, slug="globex-cap", brand="Globex")
+
+    trimmed = client.get(PRODUCTS_URL, params={"brand": "  Acme  "})
+
+    assert trimmed.status_code == 200
+    assert [item["slug"] for item in trimmed.json()["items"]] == ["acme-tee"]
+    assert trimmed.json()["total"] == 1
+
+    empty = client.get(PRODUCTS_URL, params={"brand": ""})
+
+    assert empty.status_code == 200
+    assert [item["slug"] for item in empty.json()["items"]] == [
+        "acme-tee",
+        "globex-cap",
+    ]
+    assert empty.json()["total"] == 2
+
+    whitespace = client.get(PRODUCTS_URL, params={"brand": "   "})
+
+    assert whitespace.status_code == 200
+    assert [item["slug"] for item in whitespace.json()["items"]] == [
+        "acme-tee",
+        "globex-cap",
+    ]
+    assert whitespace.json()["total"] == 2
+
+
+def test_list_products_brand_filter_combines_with_key_word_and_catalog(
+    client, db_session
+) -> None:
+    us_catalog = _make_catalog(db_session, slug="us-store")
+    eu_catalog = _make_catalog(db_session, slug="eu-store")
+    _create_product(
+        db_session,
+        slug="acme-classic-tee",
+        brand="Acme",
+        catalog=us_catalog,
+    )
+    _create_product(
+        db_session,
+        slug="acme-plain-cap",
+        brand="Acme",
+        catalog=us_catalog,
+    )
+    _create_product(
+        db_session,
+        slug="globex-classic-tee",
+        brand="Globex",
+        catalog=us_catalog,
+    )
+    _create_product(
+        db_session,
+        slug="acme-classic-box",
+        brand="Acme",
+        catalog=eu_catalog,
+    )
+
+    response = client.get(
+        PRODUCTS_URL,
+        params={
+            "catalog_id": str(us_catalog.id),
+            "brand": "acme",
+            "key_word": "classic",
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["acme-classic-tee"]
+    assert body["total"] == 1
+
+
+def test_list_products_brand_filter_applies_to_total(client, db_session) -> None:
+    _create_product(db_session, slug="acme-alpha", name="Acme Alpha", brand="Acme")
+    _create_product(db_session, slug="acme-bravo", name="Acme Bravo", brand="Acme")
+    _create_product(
+        db_session, slug="globex-charlie", name="Globex Charlie", brand="Globex"
+    )
+
+    response = client.get(PRODUCTS_URL, params={"brand": "Acme", "limit": 1})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["slug"] for item in body["items"]] == ["acme-alpha"]
+    assert body["total"] == 2
+
+
+def test_list_products_rejects_overlong_brand(client) -> None:
+    response = client.get(PRODUCTS_URL, params={"brand": "x" * 256})
+
+    assert response.status_code == 422

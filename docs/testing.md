@@ -2,7 +2,7 @@
 
 ## Current suite
 
-Eleven suites (218 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
+Eleven suites (225 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
 
 ### Auth (`tests/test_auth_mvp.py`, 10 tests)
 
@@ -19,7 +19,7 @@ Eleven suites (218 tests) run against a real Postgres database, from HTTP entry 
 | `test_me_rejects_expired_token` | `401` for an expired JWT |
 | `test_duplicate_email_violates_db_constraint` | The database unique constraint rejects duplicates |
 
-### Catalog (`tests/test_catalog_mvp.py`, 39 tests)
+### Catalog (`tests/test_catalog_mvp.py`, 46 tests)
 
 | Test | What it verifies |
 | --- | --- |
@@ -45,6 +45,13 @@ Eleven suites (218 tests) run against a real Postgres database, from HTTP entry 
 | `test_search_no_match_returns_empty_page` | A non-matching `key_word` returns `200` with an empty page |
 | `test_search_total_reflects_filter` | `total` reflects the search filter |
 | `test_search_rejects_overlong_key_word` | `key_word` over 200 characters returns `422` |
+| `test_list_products_filters_by_brand` | `brand` restricts the list to exact brand matches |
+| `test_list_products_brand_filter_is_case_insensitive` | `brand` matching is case-insensitive |
+| `test_list_products_brand_filter_requires_exact_match` | `brand` does not match superstrings or partial values |
+| `test_list_products_brand_filter_trims_and_ignores_empty` | Padded `brand` is trimmed; empty and whitespace-only apply no filter |
+| `test_list_products_brand_filter_combines_with_key_word_and_catalog` | `brand` combines with `key_word` and `catalog_id` |
+| `test_list_products_brand_filter_applies_to_total` | `total` reflects the brand filter even when `limit` truncates the page |
+| `test_list_products_rejects_overlong_brand` | `brand` over 255 characters returns `422` |
 | `test_get_product_returns_active_product` | Detail by slug returns the product and its variants |
 | `test_get_product_hides_inactive_products` | Draft and archived slugs return `404` (parametrized) |
 | `test_get_product_unknown_slug_returns_404` | Unknown slug returns `404` |
@@ -347,11 +354,11 @@ uv run pytest -q
 Expected:
 
 ```
-........................................................................ [ 33%]
-........................................................................ [ 66%]
-........................................................................ [ 99%]
-..                                                                       [100%]
-218 passed
+........................................................................ [ 32%]
+........................................................................ [ 64%]
+........................................................................ [ 96%]
+.........                                                                [100%]
+225 passed
 ```
 
 ## How the test database works
