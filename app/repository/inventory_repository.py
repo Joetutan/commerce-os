@@ -101,10 +101,13 @@ class InventoryRepository:
             )
         )
 
-    def reserve(self, variant_id: UUID, quantity: int) -> StockOutcome:
+    def reserve(self, variant_id: UUID | None, quantity: int) -> StockOutcome:
 
         if quantity <= 0:
             raise ValueError("quantity must be positive")
+
+        if variant_id is None:
+            return StockOutcome.NOT_FOUND
 
         statement = (
             update(Inventory)
@@ -133,10 +136,13 @@ class InventoryRepository:
 
         return StockOutcome.UNTRACKED
 
-    def release(self, variant_id: UUID, quantity: int) -> bool:
+    def release(self, variant_id: UUID | None, quantity: int) -> bool:
 
         if quantity <= 0:
             raise ValueError("quantity must be positive")
+
+        if variant_id is None:
+            return True
 
         statement = (
             update(Inventory)
@@ -159,9 +165,12 @@ class InventoryRepository:
 
         return row_exists is None
 
-    def consume(self, variant_id: UUID, quantity: int) -> bool:
+    def consume(self, variant_id: UUID | None, quantity: int) -> bool:
         if quantity <= 0:
             raise ValueError("quantity must be positive")
+
+        if variant_id is None:
+            return True
 
         statement = (
             update(Inventory)

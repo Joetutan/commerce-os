@@ -144,6 +144,7 @@ def _checkout_ok(client, headers, variant_id, quantity: int = 1) -> dict:
 def _mark_paid(db_session: Session, order_id: str) -> None:
     """Mark an order paid so the fulfillment gate passes."""
     order = db_session.get(Order, UUID(order_id))
+    assert order is not None
     order.payment_status = OrderPaymentStatus.PAID
     db_session.commit()
 

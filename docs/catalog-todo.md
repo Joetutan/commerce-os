@@ -58,6 +58,7 @@ Status of the Catalog domain. Public reads and admin writes are in place; the re
 - [ ] Decide whether the public `ProductResponse` should keep `status`, since it is always `"active"`.
 - [x] Search, filters, and sorting for the public product list; implemented and documented in [`catalog-search-todo.md`](catalog-search-todo.md), with manual examples in [`manual-test-data.md`](manual-test-data.md).
 - [x] "Filter by currency or price range" follow-up: closed. There is no separate `currency` param because each catalog owns one currency and `catalog_id` scopes the list; price range filtering uses `min_price`/`max_price` against `MIN(variant.price)`.
+- [x] Public per-SKU availability read; implemented and documented in [`public-availability-todo.md`](public-availability-todo.md).
 
 ## Future changes
 

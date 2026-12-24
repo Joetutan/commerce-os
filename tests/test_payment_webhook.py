@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -14,6 +15,7 @@ from app.models.order_model import Order, OrderItem, OrderPaymentStatus, OrderSt
 from app.models.payment_model import Payment, PaymentEvent, PaymentStatus
 from app.models.user_model import User
 from app.payments.dependencies import get_payment_provider
+from app.payments.fake import FakePaymentProvider
 from app.repository.payment_repository import PaymentRepository
 
 WEBHOOK_URL = "/api/v1/webhooks/payments/{provider}"
@@ -174,6 +176,7 @@ def _post(
     signature: str | None = None,
 ):
     provider = get_payment_provider()
+    assert isinstance(provider, FakePaymentProvider)
     payload, valid_signature = provider.sign_event(event)
     return client.post(
         WEBHOOK_URL.format(provider=provider_name),
@@ -233,6 +236,7 @@ def test_webhook_rejects_an_unknown_provider(client, db_session) -> None:
 
 def test_webhook_rejects_malformed_json(client, db_session) -> None:
     provider = get_payment_provider()
+    assert isinstance(provider, FakePaymentProvider)
     payload = b"not-json"
 
     response = client.post(
@@ -711,7 +715,7 @@ def test_unknown_event_type_is_stored_and_ignored(client, db_session, customer) 
 
 def test_insert_event_is_idempotent(db_session) -> None:
     repository = PaymentRepository(db_session)
-    kwargs = {
+    kwargs: dict[str, Any] = {
         "provider": "fake",
         "provider_event_id": "evt_repo",
         "event_type": "checkout.session.completed",

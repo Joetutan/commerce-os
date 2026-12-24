@@ -124,9 +124,11 @@ Reuse the cart's rule. A variant is sellable when:
 A product is available when **at least one** variant is sellable.
 `available=false` is the negation, which also catches variant-less products.
 
-This is a list filter only. It does **not** replace the deferred public
-availability read in [`inventory-todo.md`](inventory-todo.md); it exposes no
-counts and no per-variant state.
+This is a list filter only. It is separate from the public per-SKU
+availability read implemented in
+[`public-availability-todo.md`](public-availability-todo.md) (also referenced
+from [`inventory-todo.md`](inventory-todo.md)); it exposes no counts and no
+per-variant state.
 
 ### Sorting
 

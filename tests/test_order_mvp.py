@@ -123,6 +123,7 @@ def _money(value) -> Decimal:
 def _set_created_at(db_session: Session, order_id: str, value: datetime) -> None:
     """Pin `created_at` so newest-first ordering is deterministic."""
     order = db_session.get(Order, UUID(order_id))
+    assert order is not None
     order.created_at = value
     db_session.commit()
 

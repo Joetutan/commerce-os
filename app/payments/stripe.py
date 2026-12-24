@@ -98,9 +98,12 @@ class StripePaymentProvider:
         )
 
         session_expires_at = getattr(session, "expires_at", None)
+        checkout_url = session.url
+        if checkout_url is None:
+            raise RuntimeError("Stripe Checkout Session did not return a URL")
         return CheckoutSession(
             provider_session_id=session.id,
-            checkout_url=session.url,
+            checkout_url=checkout_url,
             expires_at=(
                 datetime.fromtimestamp(session_expires_at, tz=UTC)
                 if session_expires_at

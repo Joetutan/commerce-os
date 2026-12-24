@@ -8,6 +8,7 @@ from app.repository.catalog_repository import CatalogRepository
 from app.schemas.catalog_schema import (
     PaginatedProducts,
     ProductResponse,
+    VariantAvailabilityResponse,
     VariantResponse,
 )
 
@@ -71,3 +72,18 @@ class CatalogService:
                 status_code=status.HTTP_404_NOT_FOUND, detail="Variant not found"
             )
         return VariantResponse.model_validate(variant)
+
+    def get_variant_availability(self, sku: str) -> VariantAvailabilityResponse:
+        row = self.repository.get_variant_availability(sku)
+
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Variant not found"
+            )
+
+        stored_sku, available = row
+        return VariantAvailabilityResponse(
+            sku=stored_sku,
+            available=available,
+            in_stock=available is None or available > 0,
+        )

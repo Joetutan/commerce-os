@@ -1,6 +1,8 @@
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import delete, or_, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.cart_model import Cart, CartItem
@@ -39,7 +41,7 @@ class CartRepository:
             )
             .values(catalog_id=catalog_id)
         )
-        return self.db.execute(statement).rowcount > 0
+        return cast(CursorResult[Any], self.db.execute(statement)).rowcount > 0
 
     def create_cart(self, user_id: UUID) -> Cart:
         cart = Cart(user_id=user_id)
@@ -83,7 +85,7 @@ class CartRepository:
             )
             .values(quantity=CartItem.quantity + quantity)
         )
-        return self.db.execute(statement).rowcount > 0
+        return cast(CursorResult[Any], self.db.execute(statement)).rowcount > 0
 
     def set_item_quantity(self, cart_id: UUID, item_id: UUID, quantity: int) -> bool:
         statement = (
@@ -91,7 +93,7 @@ class CartRepository:
             .where(CartItem.cart_id == cart_id, CartItem.id == item_id)
             .values(quantity=quantity)
         )
-        return self.db.execute(statement).rowcount > 0
+        return cast(CursorResult[Any], self.db.execute(statement)).rowcount > 0
 
     def get_cart_for_update(self, user_id: UUID) -> Cart | None:
         statement = (
@@ -114,7 +116,7 @@ class CartRepository:
         statement = delete(CartItem).where(
             CartItem.cart_id == cart_id, CartItem.id == item_id
         )
-        return self.db.execute(statement).rowcount > 0
+        return cast(CursorResult[Any], self.db.execute(statement)).rowcount > 0
 
     def reset_catalog_if_empty(self, cart_id: UUID) -> None:
         has_items = select(CartItem.id).where(CartItem.cart_id == cart_id).exists()

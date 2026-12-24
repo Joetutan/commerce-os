@@ -2,7 +2,7 @@
 
 ## Current suite
 
-Eleven suites (248 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
+Eleven suites (256 tests) run against a real Postgres database, from HTTP entry down to the schema. Some table entries are parametrized; each section heading reports the collected test count.
 
 ### Auth (`tests/test_auth_mvp.py`, 10 tests)
 
@@ -19,7 +19,7 @@ Eleven suites (248 tests) run against a real Postgres database, from HTTP entry 
 | `test_me_rejects_expired_token` | `401` for an expired JWT |
 | `test_duplicate_email_violates_db_constraint` | The database unique constraint rejects duplicates |
 
-### Catalog (`tests/test_catalog_mvp.py`, 69 tests)
+### Catalog (`tests/test_catalog_mvp.py`, 77 tests)
 
 | Test | What it verifies |
 | --- | --- |
@@ -81,6 +81,13 @@ Eleven suites (248 tests) run against a real Postgres database, from HTTP entry 
 | `test_get_variant_returns_active_variant` | Variant by SKU returns the variant |
 | `test_get_variant_hides_inactive_products` | Variants of draft/archived products return `404` (parametrized) |
 | `test_get_variant_unknown_sku_returns_404` | Unknown SKU returns `404` |
+| `test_get_variant_availability_returns_tracked_stock` | Tracked variant returns `available = on_hand - reserved`, `in_stock: true`, and only public fields |
+| `test_get_variant_availability_returns_out_of_stock_at_zero` | Tracked variant at `on_hand = 0` returns `available: 0`, `in_stock: false` |
+| `test_get_variant_availability_counts_reserved_units` | Fully reserved variant returns `available: 0`, `in_stock: false` |
+| `test_get_variant_availability_returns_null_for_untracked` | Untracked variant returns `available: null`, `in_stock: true`; the read creates no inventory row |
+| `test_get_variant_availability_requires_no_auth` | Public availability read works without an `Authorization` header |
+| `test_get_variant_availability_unknown_sku_returns_404` | Unknown SKU returns `404 "Variant not found"` |
+| `test_get_variant_availability_hides_inactive_products` | Draft and archived product variants return `404 "Variant not found"` (parametrized) |
 | `test_product_create_normalizes_slug` | `ProductCreate` trims and lowercases the slug |
 | `test_product_create_allows_empty_variants` | `ProductCreate` does not require variants; they are added separately |
 | `test_product_create_requires_brand` | `ProductCreate` rejects a missing `brand` |
@@ -377,11 +384,11 @@ uv run pytest -q
 Expected:
 
 ```
-........................................................................ [ 29%]
-........................................................................ [ 58%]
-........................................................................ [ 87%]
-................................                                         [100%]
-248 passed
+........................................................................ [ 28%]
+........................................................................ [ 56%]
+........................................................................ [ 84%]
+........................................                                 [100%]
+256 passed
 ```
 
 ## How the test database works
