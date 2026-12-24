@@ -34,8 +34,8 @@ After Phase 6:
 
 - `sort` query param (Phase 7).
 - Changing the Phase 3 search, Phase 4 brand, or Phase 5 price behavior.
-- Replacing the deferred public availability read from
-  [`inventory-todo.md`](inventory-todo.md).
+- Replacing the public availability read documented in
+  [`public-availability-todo.md`](public-availability-todo.md).
 - Exposing `on_hand`, `reserved`, `available` counts, or `in_stock` in the
   response schema.
 - Changing cart checkout, order, inventory admin, or inventory model behavior.

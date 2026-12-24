@@ -42,13 +42,13 @@ def get_current_user(
         raise credentials_exception
 
     try:
-        user_id = UUID(user_id)
+        uuid_user_id = UUID(user_id)
     except (ValueError, TypeError) as exc:
         raise credentials_exception from exc
 
     repository = UserRepository(db)
 
-    user = repository.get_by_id(user_id)
+    user = repository.get_by_id(uuid_user_id)
 
     if user is None:
         raise credentials_exception

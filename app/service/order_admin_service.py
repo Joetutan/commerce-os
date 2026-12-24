@@ -111,7 +111,7 @@ class OrderAdminService:
             self.consume_stock(order)
 
     def release_stock(self, order: Order) -> None:
-        for item in sorted(order.items, key=lambda x: x.variant_id):
+        for item in sorted(order.items, key=lambda x: str(x.variant_id)):
             if not self.inventory_repository.release(
                 variant_id=item.variant_id, quantity=item.quantity
             ):
@@ -122,7 +122,7 @@ class OrderAdminService:
                 )
 
     def consume_stock(self, order: Order) -> None:
-        for item in sorted(order.items, key=lambda x: x.variant_id):
+        for item in sorted(order.items, key=lambda x: str(x.variant_id)):
             if not self.inventory_repository.consume(
                 variant_id=item.variant_id, quantity=item.quantity
             ):

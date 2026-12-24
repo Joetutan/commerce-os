@@ -365,7 +365,67 @@ curl -sS --get "$BASE/api/v1/catalog/products" \
   --data-urlencode "available=false" | jq '{total, slugs: [.items[].slug]}'
 ```
 
-Availability is a list filter only: untracked variants count as sellable, a tracked variant is sellable when `on_hand - reserved > 0`, and a fully reserved product is unavailable. It exposes no stock counts or per-variant availability.
+Availability is a list filter only: untracked variants count as sellable, a tracked variant is sellable when `on_hand - reserved > 0`, and a fully reserved product is unavailable. It exposes no stock counts or per-variant availability. For one SKU, use the separate public availability read below.
+
+#### Public availability read
+
+`GET /api/v1/catalog/variant/{sku}/availability` returns one active variant's public availability state: only `sku`, `available`, and `in_stock`. Untracked variants return `available: null` with `in_stock: true`; tracked variants return `on_hand - reserved`, with `in_stock` true only when positive. Unknown SKUs and variants of inactive products return the same `404`.
+
+At this point `MUG-CREAM-350` is tracked at zero and the other active variants are untracked.
+
+| Setup / Request | Expected |
+| --- | --- |
+| `GET /api/v1/catalog/variant/TEE-BLK-S/availability` | `200`, `available: null`, `in_stock: true` (untracked) |
+| `GET /api/v1/catalog/variant/MUG-CREAM-350/availability` after the zero-stock setup above | `200`, `available: 0`, `in_stock: false` (tracked, sold out) |
+| `PATCH` mug `on_hand: 5`, then `GET .../MUG-CREAM-350/availability` | `200`, `available: 5`, `in_stock: true` |
+| Checkout all 5 mugs into a pending order, then `GET .../MUG-CREAM-350/availability` | `200`, `available: 0`, `in_stock: false` (fully reserved); cancelling restores `available: 5` |
+| `GET /api/v1/catalog/variant/UNKNOWN-SKU/availability` | `404`, `{"detail":"Variant not found"}` |
+| `GET /api/v1/catalog/variant/HOODIE-GRY-M/availability` | `404` (draft product) |
+| `GET /api/v1/catalog/variant/SCARF-CML-OS/availability` | `404` (archived product) |
+
+```bash
+# Untracked: no inventory row means available is null, but the variant is sellable.
+curl -sS "$BASE/api/v1/catalog/variant/TEE-BLK-S/availability" | jq .
+# {"sku":"TEE-BLK-S","available":null,"in_stock":true}
+
+# Tracked and sold out: sample-mug was set to on_hand 0 above.
+curl -sS "$BASE/api/v1/catalog/variant/MUG-CREAM-350/availability" | jq .
+# {"sku":"MUG-CREAM-350","available":0,"in_stock":false}
+
+# Tracked and in stock.
+MUG_VARIANT=$(curl -sS "$BASE/api/v1/catalog/variant/MUG-CREAM-350" | jq -r .id)
+curl -sS -X PATCH "$BASE/api/v1/admin/inventory/$MUG_VARIANT" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"on_hand":5}' | jq '{sku, on_hand, reserved, available}'
+curl -sS "$BASE/api/v1/catalog/variant/MUG-CREAM-350/availability" | jq .
+# {"sku":"MUG-CREAM-350","available":5,"in_stock":true}
+
+# Fully reserved: Bob holds all 5 units in a pending order.
+BOB_TOKEN=$(curl -sS -X POST "$BASE/api/v1/auth/login" \
+  -d 'username=bob@example.com' -d 'password=CustomerPass123!' | jq -r .access_token)
+curl -sS -o /dev/null -X POST "$BASE/api/v1/cart/items" \
+  -H "Authorization: Bearer $BOB_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"variant_id\":\"$MUG_VARIANT\",\"quantity\":5}"
+MUG_ORDER=$(curl -sS -X POST "$BASE/api/v1/orders/checkout" \
+  -H "Authorization: Bearer $BOB_TOKEN")
+MUG_ORDER_ID=$(echo "$MUG_ORDER" | jq -r .id)
+curl -sS "$BASE/api/v1/catalog/variant/MUG-CREAM-350/availability" | jq .
+# {"sku":"MUG-CREAM-350","available":0,"in_stock":false}
+
+# Cancel Bob's order to release the reservation and restore availability.
+curl -sS -X POST "$BASE/api/v1/orders/$MUG_ORDER_ID/cancel" \
+  -H "Authorization: Bearer $BOB_TOKEN" | jq '{status}'
+curl -sS "$BASE/api/v1/catalog/variant/MUG-CREAM-350/availability" | jq .
+# {"sku":"MUG-CREAM-350","available":5,"in_stock":true}
+
+# Unknown SKU and inactive products all return the same 404.
+for SKU in UNKNOWN-SKU HOODIE-GRY-M SCARF-CML-OS; do
+  curl -sS -w ' %{http_code}\n' "$BASE/api/v1/catalog/variant/$SKU/availability"
+done
+# {"detail":"Variant not found"} 404 (each)
+```
 
 #### Sorting (`sort`)
 

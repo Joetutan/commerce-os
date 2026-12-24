@@ -31,10 +31,10 @@ class CartService:
             return cart
         except IntegrityError:
             self.repository.rollback()
-            cart = self.repository.get_cart_by_user(user_id=user_id)
-            if cart is None:
+            existing = self.repository.get_cart_by_user(user_id=user_id)
+            if existing is None:
                 raise
-            return cart
+            return existing
 
     def add_item(self, user_id: UUID, data: CartItemCreate) -> CartResponse:
         variant = self.repository.get_active_variant(variant_id=data.variant_id)

@@ -11,6 +11,7 @@ from app.repository.catalog_repository import CatalogRepository
 from app.schemas.catalog_schema import (
     PaginatedProducts,
     ProductResponse,
+    VariantAvailabilityResponse,
     VariantResponse,
 )
 from app.service.catalog_service import CatalogService
@@ -24,6 +25,7 @@ def get_catalog_service(db: Annotated[Session, Depends(get_db)]) -> CatalogServi
 
 @router.get("/products", response_model=PaginatedProducts)
 def list_products(
+    service: Annotated[CatalogService, Depends(get_catalog_service)],
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
     catalog_id: Annotated[UUID | None, Query()] = None,
@@ -33,7 +35,6 @@ def list_products(
     max_price: Annotated[Decimal | None, Query(ge=0)] = None,
     available: Annotated[bool | None, Query()] = None,
     sort: Annotated[ProductSort, Query()] = ProductSort.NAME,
-    service: Annotated[CatalogService, Depends(get_catalog_service)] = ...,
 ) -> PaginatedProducts:
     return service.list_products(
         limit=limit,
@@ -60,3 +61,14 @@ def get_variant(
     sku: str, service: Annotated[CatalogService, Depends(get_catalog_service)]
 ) -> VariantResponse:
     return service.get_variant(sku=sku)
+
+
+@router.get(
+    "/variant/{sku}/availability",
+    response_model=VariantAvailabilityResponse,
+)
+def get_variant_availability(
+    sku: str,
+    service: Annotated[CatalogService, Depends(get_catalog_service)],
+) -> VariantAvailabilityResponse:
+    return service.get_variant_availability(sku=sku)

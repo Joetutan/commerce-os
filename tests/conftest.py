@@ -66,6 +66,8 @@ os.environ["PAYMENT_CANCEL_URL"] = "http://testserver/checkout/cancel"
 def _ensure_test_database() -> None:
     """Create the test database if it does not already exist."""
     url = make_url(TEST_DATABASE_URL)
+    database = url.database
+    assert database is not None
     with psycopg.connect(
         host=url.host,
         port=url.port,
@@ -76,12 +78,12 @@ def _ensure_test_database() -> None:
     ) as connection:
         exists = connection.execute(
             "SELECT 1 FROM pg_database WHERE datname = %s",
-            (url.database,),
+            (database,),
         ).fetchone()
         if not exists:
             connection.execute(
                 psycopg_sql.SQL("CREATE DATABASE {}").format(
-                    psycopg_sql.Identifier(url.database)
+                    psycopg_sql.Identifier(database)
                 )
             )
 

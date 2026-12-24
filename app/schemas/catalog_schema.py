@@ -100,6 +100,12 @@ class VariantResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class VariantAvailabilityResponse(BaseModel):
+    sku: str
+    available: int | None
+    in_stock: bool
+
+
 class VariantUpdate(BaseModel):
     sku: str | None = Field(default=None, min_length=1, max_length=64)
     name: str | None = Field(default=None, min_length=1, max_length=255)
@@ -133,7 +139,9 @@ class ProductUpdate(BaseModel):
 
     @field_validator("slug")
     @classmethod
-    def normalize_slug(cls, value: str | None) -> str:
+    def normalize_slug(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         return _normalize_slug(value)
 
     @field_validator("brand", mode="before")

@@ -1,9 +1,10 @@
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from app.models.payment_model import (
@@ -149,8 +150,9 @@ class PaymentRepository:
             .values(**values)
         )
         return (
-            self.db.execute(
-                statement.execution_options(synchronize_session=False)
+            cast(
+                CursorResult[Any],
+                self.db.execute(statement.execution_options(synchronize_session=False)),
             ).rowcount
             > 0
         )
@@ -228,8 +230,9 @@ class PaymentRepository:
             )
         )
         return (
-            self.db.execute(
-                statement.execution_options(synchronize_session=False)
+            cast(
+                CursorResult[Any],
+                self.db.execute(statement.execution_options(synchronize_session=False)),
             ).rowcount
             > 0
         )
@@ -249,8 +252,9 @@ class PaymentRepository:
             .values(status=PaymentStatus.FAILED)
         )
         return (
-            self.db.execute(
-                statement.execution_options(synchronize_session=False)
+            cast(
+                CursorResult[Any],
+                self.db.execute(statement.execution_options(synchronize_session=False)),
             ).rowcount
             > 0
         )

@@ -1,6 +1,7 @@
 """Phase 0 payment scaffolding: settings, adapters, DI, and money helpers."""
 
 from decimal import Decimal
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -15,7 +16,7 @@ from app.utils.money import from_minor_units, to_minor_units
 
 def _settings(**overrides: object) -> Settings:
     """Build settings without reading `.env`, so tests stay hermetic."""
-    values: dict[str, object] = {
+    values: dict[str, Any] = {
         "database_url": "postgresql+psycopg://user:pass@localhost/db",
         "redis_url": "redis://localhost:6379/0",
         "jwt_secret": "test-secret",

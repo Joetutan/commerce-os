@@ -1,7 +1,9 @@
 from datetime import UTC, datetime
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import func, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from app.models.order_model import Order, OrderPaymentStatus, OrderStatus
@@ -45,7 +47,7 @@ class OrderAdminRepository:
     def transition_order(
         self, order_id: UUID, expected: OrderStatus, target: OrderStatus
     ) -> bool:
-        values = {"status": target}
+        values: dict[str, Any] = {"status": target}
         if target == OrderStatus.CANCELLED:
             values["cancelled_at"] = datetime.now(UTC)
         statement = (
@@ -53,7 +55,7 @@ class OrderAdminRepository:
             .where(Order.id == order_id, Order.status == expected)
             .values(**values)
         )
-        return self.db.execute(statement).rowcount > 0
+        return cast(CursorResult[Any], self.db.execute(statement)).rowcount > 0
 
     def commit(self) -> None:
         self.db.commit()

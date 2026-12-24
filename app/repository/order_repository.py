@@ -1,7 +1,9 @@
 from datetime import UTC, datetime
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import func, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from app.models.order_model import Order, OrderPaymentStatus, OrderStatus
@@ -80,7 +82,7 @@ class OrderRepository:
             .values(status=OrderStatus.CANCELLED, cancelled_at=datetime.now(UTC))
         )
 
-        return self.db.execute(statement).rowcount > 0
+        return cast(CursorResult[Any], self.db.execute(statement)).rowcount > 0
 
     def create_order(self, order: Order) -> Order:
         self.db.add(order)
@@ -130,8 +132,9 @@ class OrderRepository:
             )
         )
         return (
-            self.db.execute(
-                statement.execution_options(synchronize_session=False)
+            cast(
+                CursorResult[Any],
+                self.db.execute(statement.execution_options(synchronize_session=False)),
             ).rowcount
             > 0
         )
@@ -152,7 +155,7 @@ class OrderRepository:
             )
             .values(payment_status=OrderPaymentStatus.FAILED)
         )
-        return self.db.execute(statement).rowcount > 0
+        return cast(CursorResult[Any], self.db.execute(statement)).rowcount > 0
 
     def commit(self) -> None:
         self.db.commit()

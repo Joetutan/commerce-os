@@ -66,7 +66,7 @@ Orders: [`docs/orders-todo.md`](docs/orders-todo.md) documents checkout, lifecyc
 
 Payments: [`docs/payments-overview.md`](docs/payments-overview.md) maps the checkout → payment → confirmation/expiry flow; [`docs/payments-todo.md`](docs/payments-todo.md) records the decisions and deferred work.
 
-Inventory: [`docs/inventory-todo.md`](docs/inventory-todo.md) documents stock levels, reservations, and the admin inventory API.
+Inventory: [`docs/inventory-todo.md`](docs/inventory-todo.md) documents stock levels, reservations, and the admin inventory API; the public availability read is implemented and documented in [`docs/public-availability-todo.md`](docs/public-availability-todo.md).
 
 Sessions: [`docs/sessions-and-concurrency.md`](docs/sessions-and-concurrency.md) maps request-scoped sessions, transaction boundaries, and the concurrency trade-offs behind the cart and inventory.
 
@@ -112,7 +112,7 @@ Payment settings are optional so the app boots without provider credentials. The
   - [x] Advisory cart availability check
   - [x] Checkout reservation; cancel release; fulfill consume
   - [x] Admin inventory and integration tests
-  - [ ] Public availability read (phase 2)
+  - [x] [Public availability read](docs/public-availability-todo.md) (phase 2)
 - [x] Provider integration and webhooks
   - [x] Payment provider abstraction (Stripe + fake)
   - [x] Hosted checkout sessions

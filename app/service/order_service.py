@@ -154,16 +154,16 @@ class OrderService:
 
         self.order_repository.create_order(new_order)
         self.cart_repository.clear_items(cart_id=cart.id)
-        for item in sorted(new_order.items, key=lambda x: x.variant_id):
+        for order_item in sorted(new_order.items, key=lambda x: str(x.variant_id)):
             outcome = self.inventory_repository.reserve(
-                variant_id=item.variant_id, quantity=item.quantity
+                variant_id=order_item.variant_id, quantity=order_item.quantity
             )
 
             if outcome in (StockOutcome.INSUFFICIENT, StockOutcome.NOT_FOUND):
                 self.order_repository.rollback()
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail=f"Insufficient stock for {item.variant_sku}",
+                    detail=f"Insufficient stock for {order_item.variant_sku}",
                 )
         self.order_repository.commit()
         return OrderResponse.model_validate(new_order)

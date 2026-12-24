@@ -239,6 +239,102 @@ def test_get_variant_unknown_sku_returns_404(client) -> None:
     assert response.json() == {"detail": "Variant not found"}
 
 
+def test_get_variant_availability_returns_tracked_stock(client, db_session) -> None:
+    product = _create_product(db_session, slug="classic-tshirt", sku="TS-1")
+    _set_stock(db_session, product.variants[0], on_hand=10, reserved=2)
+
+    response = client.get(f"{VARIANT_URL}/TS-1/availability")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "sku": "TS-1",
+        "available": 8,
+        "in_stock": True,
+    }
+
+
+def test_get_variant_availability_returns_out_of_stock_at_zero(
+    client, db_session
+) -> None:
+    product = _create_product(db_session, slug="zero-stock", sku="TS-ZERO")
+    _set_stock(db_session, product.variants[0], on_hand=0, reserved=0)
+
+    response = client.get(f"{VARIANT_URL}/TS-ZERO/availability")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "sku": "TS-ZERO",
+        "available": 0,
+        "in_stock": False,
+    }
+
+
+def test_get_variant_availability_counts_reserved_units(client, db_session) -> None:
+    product = _create_product(db_session, slug="fully-reserved", sku="TS-RESERVED")
+    _set_stock(db_session, product.variants[0], on_hand=5, reserved=5)
+
+    response = client.get(f"{VARIANT_URL}/TS-RESERVED/availability")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "sku": "TS-RESERVED",
+        "available": 0,
+        "in_stock": False,
+    }
+
+
+def test_get_variant_availability_returns_null_for_untracked(
+    client, db_session
+) -> None:
+    product = _create_product(db_session, slug="untracked", sku="TS-UNTRACKED")
+    variant = product.variants[0]
+
+    response = client.get(f"{VARIANT_URL}/TS-UNTRACKED/availability")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "sku": "TS-UNTRACKED",
+        "available": None,
+        "in_stock": True,
+    }
+    assert db_session.get(Inventory, variant.id) is None
+
+
+def test_get_variant_availability_requires_no_auth(client, db_session) -> None:
+    _create_product(db_session, slug="public-variant", sku="TS-PUBLIC")
+
+    response = client.get(f"{VARIANT_URL}/TS-PUBLIC/availability")
+
+    assert response.status_code == 200
+    assert response.json()["sku"] == "TS-PUBLIC"
+
+
+def test_get_variant_availability_unknown_sku_returns_404(client) -> None:
+    response = client.get(f"{VARIANT_URL}/UNKNOWN/availability")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Variant not found"}
+
+
+@pytest.mark.parametrize(
+    "product_status", [ProductStatus.DRAFT, ProductStatus.ARCHIVED]
+)
+def test_get_variant_availability_hides_inactive_products(
+    client, db_session, product_status: ProductStatus
+) -> None:
+    _create_product(
+        db_session,
+        slug="hidden-availability",
+        status=product_status,
+        sku="HIDDEN-AVAIL",
+    )
+
+    response = client.get(f"{VARIANT_URL}/HIDDEN-AVAIL/availability")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Variant not found"}
+
+
 def test_product_create_normalizes_slug() -> None:
     product = ProductCreate(
         catalog_id=uuid4(),

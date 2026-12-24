@@ -3,7 +3,7 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 
-from app.models.catalog_model import ProductStatus
+from app.models.catalog_model import Product, ProductStatus
 from app.repository.catalog_admin_repository import CatalogAdminRepository
 from app.schemas.catalog_schema import (
     CatalogCreate,
@@ -120,7 +120,7 @@ class CatalogAdminService:
             offset=offset,
         )
 
-    def get_product(self, product_id: UUID) -> ProductResponse:
+    def get_product(self, product_id: UUID) -> Product:
         product = self.repository.get_product_by_id(product_id=product_id)
         if product is None:
             raise HTTPException(

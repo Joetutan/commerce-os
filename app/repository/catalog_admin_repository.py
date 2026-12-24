@@ -43,7 +43,7 @@ class CatalogAdminRepository:
         slug: str,
         name: str,
         brand: str,
-        description: str,
+        description: str | None,
     ) -> Product:
         product = Product(
             catalog_id=catalog_id,
@@ -85,7 +85,9 @@ class CatalogAdminRepository:
         statement = select(ProductVariant).where(ProductVariant.sku == sku)
         return self.db.scalar(statement)
 
-    def get_product_variant(self, product_id: UUID, variant_id: UUID) -> ProductVariant:
+    def get_product_variant(
+        self, product_id: UUID, variant_id: UUID
+    ) -> ProductVariant | None:
         statement = select(ProductVariant).where(
             ProductVariant.product_id == product_id,
             ProductVariant.id == variant_id,

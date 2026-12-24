@@ -1,7 +1,8 @@
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, exists, func, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.sql.selectable import Exists, ScalarSelect
 
@@ -99,6 +100,25 @@ class CatalogRepository:
         )
         return self.db.scalar(statement)
 
+    def get_variant_availability(self, sku: str) -> tuple[str, int | None] | None:
+        statement = (
+            select(
+                ProductVariant.sku,
+                (Inventory.on_hand - Inventory.reserved).label("available"),
+            )
+            .join(Product, Product.id == ProductVariant.product_id)
+            .outerjoin(Inventory, Inventory.variant_id == ProductVariant.id)
+            .where(
+                ProductVariant.sku == sku,
+                Product.status == ProductStatus.ACTIVE,
+            )
+        )
+
+        row = self.db.execute(statement).one_or_none()
+        if row is None:
+            return None
+        return row.sku, row.available
+
     def _escape_like(self, value: str) -> str:
         return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
@@ -123,7 +143,7 @@ class CatalogRepository:
             )
         )
 
-    def _sort_order_by(self, sort: ProductSort) -> tuple[ColumnElement[object], ...]:
+    def _sort_order_by(self, sort: ProductSort) -> tuple[Any, ...]:
         if sort == ProductSort.NEWEST:
             return (Product.created_at.desc(), Product.id.desc())
         if sort == ProductSort.PRICE_ASC:
